@@ -182,6 +182,24 @@ typedef struct {
 	uint16_t (*tx_drive_top)(void);
 	bool (*tx_drive_now)(uint16_t drive);
 	bool (*tx_mark)(int8_t step);
+	// Optional, for the spectrum sweep (docs/spec/spectrum.md): measure the level across frequencies faster than
+	// rx() and status() can, by setting only the receiver chip's frequency. All four or none (NULL: the core sweeps
+	// through rx() and status()). Called from the radio task; the core keeps the speaker off with audio(false).
+	// sweep_begin: into the sweep on the filter bw: the transmit path, any armed DMR keying and the digital receiver
+	// off (no sync or call from a swept frequency), a receiver asleep (rx_sleep) woken; false while the board can't
+	// (transmitting, the bus busy).
+	// sweep_tune: the receiver chip to hz and receiving; false outside the radio's bands, in another band than the
+	// sweep began in, the bus busy or the receiver put to sleep since sweep_begin.
+	// sweep_read: the level in dBm at the last tune, valid sweep_settle_us after it; false when the chip can't be
+	// read now or was retuned behind the sweep (measure the point again).
+	// sweep_end: out of the sweep; the core then calls rx() with the channel it returns to, which restores the mode's
+	// receiver (a DMR channel searches again)
+	bool (*sweep_begin)(radio_bw_t bw);
+	bool (*sweep_tune)(uint32_t hz);
+	bool (*sweep_read)(int16_t *dbm);
+	void (*sweep_end)(void);
+	// The wait between sweep_tune and a valid sweep_read: the chip's level reading settles (measured per chip)
+	uint16_t sweep_settle_us;
 } hal_radio_t;
 
 #endif

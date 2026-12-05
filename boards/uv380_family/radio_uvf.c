@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include "config.h"
 #include "uvf.h"
+#include "uvf_rssi.h"
 #include "pins.h"
 #include "hal_time.h"
 #include "hal_dtmf.h"
@@ -39,6 +40,11 @@
 #define DAC_MAX				4095u
 
 #define UHF_MIN_HZ		300000000u
+#if CONFIG_SPECTRUM
+// The RX supply's power-up before a sweep's first point when battery save had it off (sweep_begin). Not measured: a
+// margin over sweep_settle_us, paid once a sweep
+#define SWEEP_WAKE_MS		10u
+#endif
 // The levels at Mic gain step 5 (hrc6000_mic_gain: 3 dB a step), as the init value 0xE4 = 0x27
 #define FM_MIC_GAIN		7
 #define DMR_MIC_GAIN		7
@@ -81,6 +87,10 @@ static struct {
 	uint16_t saved_59, saved_79;	// AT1846S tone deviation and tone select before the tone
 	uint16_t saved_3a, saved_7a;	// AT1846S voice source (0x3A bits 14:12) and single tone enable before the tone
 	bool asleep;			// rx_sleep(true): receiver off
+#if CONFIG_SPECTRUM
+	bool sweep_uhf;			// the band the sweep began in: its RX supply and level scale
+	bool sweep_dmr;			// the sweep left the DMR engine: the next rx() enters it again
+#endif
 	volatile bool afsk;		// APRS AFSK running (afsk_uvf.c): the TIM6 interrupt owns I2C3
 	bool inject;			// FM TX audio from the MCU (fm_tx_inject) instead of the microphone
 	volatile int8_t mic_offset_db;	// hal_radio_t.mic_gain: taken at the next FM TX start, DMR entry or DMR TX start
@@ -824,6 +834,14 @@ static void set_mode(radio_mode_t mode)
 	radio_mode_t prev = r.mode;
 	r.mode = mode;
 	fifo_fm(false);
+#if CONFIG_SPECTRUM
+	if (r.sweep_dmr) {
+		// sweep_begin already took the engine out of DMR: as if from another mode, so DMR is entered again (or not
+		// left twice)
+		r.sweep_dmr = false;
+		prev = mode == RADIO_MODE_DMR ? RADIO_MODE_FM : mode;
+	}
+#endif
 	if (r.rx_valid) {
 		r.rx_tune_hz = rx_tune(r.rx_hz);	// the receive offset follows the mode, not only the next rx()
 	}
@@ -974,9 +992,18 @@ static bool rx_set(uint32_t hz, radio_bw_t bw, const subtone_t *rx_tone, bool ke
 	count(hrc6000_set_ref_offset(&r.modem, ref, false));
 	r.rf_ref = ref;
 	r.rf_direct = false;
+#if CONFIG_SPECTRUM
+	bool resume = r.sweep_dmr;
+	r.sweep_dmr = false;
+#else
+	bool resume = false;
+#endif
 	if (r.mode == RADIO_MODE_FM) {
 		count(hrc6000_set_mode_fm_rx(&r.modem));
 		fifo_fm(true);
+	} else if (resume) {
+		// Back from a sweep (sweep_begin left DMR): the chip's DMR set-up and a fresh engine, which searches again
+		dmr_enter();
 	} else if (!same) {
 		// New channel: the DMR modulation pair for it, and the receiver searches again (5.1). Back from our own
 		// transmission on the same channel the engine has already restarted it, or kept a repeater's timing
@@ -1185,7 +1212,7 @@ static void status(radio_status_t *st)
 	r.diag.noise = noise;
 	r.diag.flags = flags;
 	// Field calibration constants (hardware-dm1701.md 5.9)
-	st->rssi_dbm = r.rx_uhf ? (int16_t)(rssi - 151) : (int16_t)(-164 + rssi * 32 / 27);
+	st->rssi_dbm = uvf_rssi_dbm(rssi, r.rx_uhf);
 	st->noise = noise;
 	st->carrier = (flags & AT1846S_FLAG_SQ) != 0;
 	st->tone_ok = at1846s_tone_match(flags, type);
@@ -1394,6 +1421,79 @@ static void dmr_keying(hal_dmr_keying_t *k)
 	k->idle = r.keyed_n[0];
 }
 
+#if CONFIG_SPECTRUM
+// The spectrum sweep (hal_radio_t.sweep_*, docs/spec/spectrum.md): only the AT1846S frequency per point, no modem
+// set-up. While it runs nothing may trust the synthesizer cache: rf_key's direct path and rf_to_rx skip a retune when
+// it matches, so it is cleared here and rx() writes it again at the end
+static bool sweep_begin(radio_bw_t bw)
+{
+	if (stm32_hrc_dmr_tx_active() || r.afsk || r.tx_on || !r.rx_valid) {
+		return false;
+	}
+	if (r.mode == RADIO_MODE_DMR && !r.sweep_dmr) {
+		// Out of DMR for the sweep: the HR_C6000 would otherwise decode each swept frequency as the channel's (a
+		// sync, a call), and its burst and timeslot interrupts could put the AT1846S back on the channel mid-sweep
+		// (rf_to_rx). The next rx() enters DMR again with a fresh engine (sweep_dmr)
+		dmr_disarm();
+		stm32_hrc_dmr_leave();
+		r.sweep_dmr = true;
+	}
+	// With those interrupts off, a back-to-RX they left pending is finished here at task level, and rf_isr_dirty is
+	// clear: sweep_busy() reads it as a write behind the sweep
+	r.rf_isr_dirty = r.rf_isr_dirty || r.rf_rx_pending;
+	rf_resync();
+	pa_off();
+	r.rf_tuned_hz = 0;
+	r.sweep_uhf = r.rx_uhf;
+	// Battery save may have the receiver asleep (rx_sleep): its supply off. Awake for the sweep; the core's rx() at
+	// the end leaves it awake, as any retune does
+	bool woke = r.asleep;
+	rx_supply(true, r.rx_uhf);
+	r.asleep = false;
+	count(at1846s_set_bandwidth(&r.rf, rf_bw(bw)));
+	count(at1846s_set_mode(&r.rf, AT1846S_MODE_FM));
+	if (woke) {
+		hal_delay_ms(SWEEP_WAKE_MS);
+	}
+	return true;
+}
+
+// sweep_tune and sweep_read refuse: transmitting, AFSK owning I2C3, the receiver put to sleep (rx_sleep) since
+// sweep_begin, or the AT1846S written behind the sweep (rf_isr_dirty)
+static bool sweep_busy(void)
+{
+	return stm32_hrc_dmr_tx_active() || r.afsk || r.asleep || r.rf_isr_dirty;
+}
+
+static bool sweep_tune(uint32_t hz)
+{
+	// One band a sweep: the other band's RX supply would need its own power-up time, not sweep_settle_us
+	if (find_band(hz) == NULL || (hz >= UHF_MIN_HZ) != r.sweep_uhf || sweep_busy()) {
+		return false;
+	}
+	r.rf_tuned_hz = 0;
+	bool ok = at1846s_set_freq(&r.rf, hz, hz);	// leaves the chip idle
+	ok &= at1846s_set_state(&r.rf, AT1846S_STATE_RX);
+	count(ok);
+	return ok;
+}
+
+static bool sweep_read(int16_t *dbm)
+{
+	uint8_t rssi, noise;
+	if (sweep_busy() || !at1846s_read_signal(&r.rf, &rssi, &noise)) {
+		return false;
+	}
+	*dbm = uvf_rssi_dbm(rssi, r.sweep_uhf);
+	return true;
+}
+
+static void sweep_end(void)
+{
+	r.rf_tuned_hz = 0;	// the core's rx() tunes the channel and sets the cache again
+}
+#endif
+
 const hal_radio_t uvf_radio = {
 	.init = init,
 	.set_mode = set_mode,
@@ -1426,6 +1526,15 @@ const hal_radio_t uvf_radio = {
 	.tx_drive_top = tx_drive_top,
 	.tx_drive_now = tx_drive_now,
 	.mic_gain = mic_gain,
+#if CONFIG_SPECTRUM
+	.sweep_begin = sweep_begin,
+	.sweep_tune = sweep_tune,
+	.sweep_read = sweep_read,
+	.sweep_end = sweep_end,
+	// Measured on the MD-UV390 (2026-12-05): below 1600 us a strong carrier was missed in most sweeps, and the level
+	// still rose up to 3200 us
+	.sweep_settle_us = 3200,
+#endif
 };
 
 void uvf_radio_diag(uvf_radio_diag_t *d)
