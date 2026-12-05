@@ -9,6 +9,9 @@
 #include "radio/radio_sm.h"
 #include "board.h"
 #include "radio/radio_trunk.h"
+#if CONFIG_SPECTRUM
+#include "radio/radio_spectrum.h"
+#endif
 #include "hal_time.h"
 #include "config.h"
 #if CONFIG_HOTSPOT
@@ -273,6 +276,12 @@ static void satellite_run(uint32_t now_ms)
 #endif
 
 static TickType_t next_watch;	// board.radio->rx_watch's next call
+#if CONFIG_SPECTRUM
+// The sweep's next point is due spectrum_ms after spectrum_at, the last pass (0: no sweep). Out of radio_task's frame,
+// as next_watch
+static uint32_t spectrum_ms;
+static TickType_t spectrum_at;
+#endif
 
 // Ticks the loop may wait from now for a request: until `due` (the next tick or poll), the board's receive watch or a
 // beep's next tone change, whichever comes first. This and loop_run stay out of line: inlined, their locals added 40
@@ -318,6 +327,14 @@ static void radio_task(void *arg)
 
 	for (;;) {
 		TickType_t due = (int32_t)(next_tick - next_poll) < 0 ? next_tick : next_poll;
+#if CONFIG_SPECTRUM
+		if (spectrum_ms != 0) {
+			TickType_t at = spectrum_at + pdMS_TO_TICKS(spectrum_ms);
+			if ((int32_t)(at - due) < 0) {
+				due = at;	// a point settles in a few ms: wake for it, not for the next tick
+			}
+		}
+#endif
 		int32_t left = loop_wait(due);
 		radio_req_t req;
 		bool woken = false;
@@ -376,6 +393,10 @@ static void radio_task(void *arg)
 		#if CONFIG_SATELLITE_TLE
 		satellite_run(hal_millis());
 		#endif
+#if CONFIG_SPECTRUM
+		spectrum_ms = radio_sm_spectrum(&sm, hal_millis());
+		spectrum_at = xTaskGetTickCount();
+#endif
 		if ((int32_t)(now - next_poll) >= 0) {
 			radio_sm_poll(&sm, hal_millis());
 			polled = true;
@@ -774,6 +795,17 @@ static void post_pair(uint8_t type, int32_t arg, uint32_t arg2, TickType_t wait)
 
 #if CONFIG_DMR || CONFIG_P25 || CONFIG_NXDN
 void radio_req_mode(uint8_t mode) { post(RREQ_MODE, mode, 0); }
+#endif
+#if CONFIG_SPECTRUM
+void radio_req_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins)
+{
+	post_pair(RREQ_SPECTRUM, (int32_t)(SPECTRUM_OP_START | ((uint32_t)span << 8) | ((uint32_t)bins << 16)), center_hz,
+		  pdMS_TO_TICKS(50));
+}
+void radio_req_spectrum_stop(void) { post(RREQ_SPECTRUM, SPECTRUM_OP_STOP, pdMS_TO_TICKS(50)); }
+void radio_req_spectrum_lease(void) { post(RREQ_SPECTRUM, SPECTRUM_OP_LEASE, pdMS_TO_TICKS(20)); }
+// The engine publishes its sweeps for any task (spectrum_engine_view): no view lock
+void radio_get_spectrum(radio_spectrum_view_t *out) { spectrum_engine_view(out); }
 #endif
 #if CONFIG_RADIO_DETOUR
 bool radio_req_detour(uint8_t op, uint32_t backstop_ms)

@@ -24,6 +24,9 @@
 #include "radio/tx_limit.h"
 #include "codeplug/codeplug_kv.h"	// the settings area fakes
 #include "radio/radio_keys.h"
+#if CONFIG_SPECTRUM
+#include "radio/radio_spectrum.h"
+#endif
 
 static int failures;
 static int checks;
@@ -198,6 +201,50 @@ static const hal_radio_t fake_radio = {
 	.init = r_init, .set_mode = r_set_mode, .rx = r_rx, .tx = r_tx, .tx_off = r_tx_off, .status = r_status,
 	.audio = r_audio, .tx_tone = r_tx_tone, .tx_dtmf = r_tx_dtmf, .rx_sleep = r_rx_sleep, .tx_tail = r_tx_tail,
 };
+#if CONFIG_SPECTRUM
+// The sweep hooks (hal_radio_t.sweep_*): a signal of hw.sig is heard on a point within half a raster of it, at its
+// level (0 = -80); -120 elsewhere
+static struct {
+	uint32_t hz;
+	uint32_t tuned_ms;
+	int begins, tunes, reads, ends;
+	int early;		// reads sooner than sweep_settle_us after the tune
+	bool off_band;		// a tune outside the bands
+	bool refuse_begin;
+} sw;
+static bool s_begin(radio_bw_t bw) { (void)bw; if (sw.refuse_begin) { return false; } sw.begins++; return true; }
+static bool s_tune(uint32_t hz)
+{
+	sw.hz = hz;
+	sw.tuned_ms = now;
+	sw.tunes++;
+	sw.off_band |= !((hz >= 136000000 && hz <= 174000000) || (hz >= 400000000 && hz <= 480000000));	// bands[]
+	return true;
+}
+static int16_t sweep_level(uint32_t hz)
+{
+	for (int i = 0; i < MAX_SIG; i++) {
+		uint32_t d = hw.sig[i].hz > hz ? hw.sig[i].hz - hz : hz - hw.sig[i].hz;
+		if (hw.sig[i].hz != 0 && d < SPECTRUM_RASTER_HZ / 2u) {
+			return hw.sig[i].dbm != 0 ? hw.sig[i].dbm : -80;
+		}
+	}
+	return -120;
+}
+static bool s_read(int16_t *dbm)
+{
+	sw.reads++;
+	sw.early += now - sw.tuned_ms < 4u;	// 3200 us
+	*dbm = sweep_level(sw.hz);
+	return true;
+}
+static void s_end(void) { sw.ends++; }
+static const hal_radio_t fake_radio_sweep = {
+	.init = r_init, .set_mode = r_set_mode, .rx = r_rx, .tx = r_tx, .tx_off = r_tx_off, .status = r_status,
+	.audio = r_audio, .tx_tone = r_tx_tone, .tx_dtmf = r_tx_dtmf, .rx_sleep = r_rx_sleep, .tx_tail = r_tx_tail,
+	.sweep_begin = s_begin, .sweep_tune = s_tune, .sweep_read = s_read, .sweep_end = s_end, .sweep_settle_us = 3200,
+};
+#endif
 static const hal_radio_t fake_radio_no_dtmf = {
 	.init = r_init, .set_mode = r_set_mode, .rx = r_rx, .tx = r_tx, .tx_off = r_tx_off, .status = r_status,
 	.audio = r_audio, .tx_tone = r_tx_tone, .rx_sleep = r_rx_sleep, .tx_tail = r_tx_tail,
@@ -514,6 +561,9 @@ static void run(uint32_t ms)
 		if (now % RADIO_POLL_MS == 0) {
 			radio_sm_poll(&sm, now);
 		}
+#if CONFIG_SPECTRUM
+		(void)radio_sm_spectrum(&sm, now);	// as the radio task: at each wake, a point due is measured
+#endif
 		if (now % 20 == 0 && aud.streaming && aud.cb != NULL) {
 			aud.cb(mic, spk, NULL);
 		}
@@ -5673,6 +5723,298 @@ static void test_host_audio(void)
 	run(500);
 }
 
+#if CONFIG_SPECTRUM
+// ---- the spectrum sweep (docs/spec/spectrum.md) ----
+
+static radio_spectrum_view_t spec;
+static void spectrum_req(uint8_t op, uint32_t hz, uint8_t span, uint8_t bins)
+{
+	req2(RREQ_SPECTRUM, (int32_t)(op | ((uint32_t)span << 8) | ((uint32_t)bins << 16)), hz);
+}
+static void spectrum_read(void) { spectrum_engine_view(&spec); }
+// Leases every 200 ms for ms, as the screen while shown
+static void spectrum_hold(uint32_t ms)
+{
+	for (uint32_t t = 0; t < ms; t += 200) {
+		spectrum_req(SPECTRUM_OP_LEASE, 0, 0, 0);
+		run(200);
+	}
+}
+static void spectrum_start_test(const hal_radio_t *radio)
+{
+	board.radio = radio;
+	memset(&sw, 0, sizeof(sw));
+	start();
+	hw.floor_dbm = -120;
+}
+
+// +-1 MHz around the home channel: one point a bin on the raster, a signal in its bin, the floor in the others; the
+// board's settle respected; the channel back after the stop
+static void test_spectrum_sweep_bins(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	spectrum_plan_t p;
+	CHECK(spectrum_plan_make(&p, 146520000, SPECTRUM_SPAN_1M, 160, 136000000, 174000000));
+	hw.sig[0].hz = spectrum_point_hz(&p, 64);
+	hw.sig[0].dbm = -60;
+	int rx0 = hw.rx_calls;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(2000);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && spec.refused == SPECTRUM_REFUSE_NONE);
+	CHECK(spec.sweeps >= 1 && spec.plan.points == 160 && spec.plan.lo_hz == p.lo_hz);
+	CHECK(spec.bins[spectrum_point_bin(&p, 64)] == spectrum_dbm_to_byte(-60));
+	CHECK(spec.bins[10] == spectrum_dbm_to_byte(-120) && spec.bins[159] == spectrum_dbm_to_byte(-120));
+	CHECK(sw.begins == 1 && sw.early == 0 && !sw.off_band && hw.rx_calls == rx0);
+	CHECK(!hw.audio && sm.view.state == RS_IDLE);
+	// About 5 ms a point (3.2 ms settle on 1 ms ticks): a +-1 MHz sweep within a second
+	CHECK(spec.sweeps >= 2);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(100);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_OFF && sw.ends == 1);
+	CHECK(hw.rx_hz == 146520000 && hw.rx_calls > rx0 && sm.view.ch.rx_hz == 146520000);
+	board.radio = &fake_radio;
+	hw.sig[0].hz = 0;
+}
+
+// +-5 MHz: five raster points a bin, the bin shows the strongest
+static void test_spectrum_max_of_points(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	spectrum_plan_t p;
+	CHECK(spectrum_plan_make(&p, 146520000, SPECTRUM_SPAN_5M, 160, 136000000, 174000000));
+	CHECK(spectrum_point_bin(&p, 7) == 1);
+	hw.sig[0].hz = spectrum_point_hz(&p, 7);
+	hw.sig[0].dbm = -70;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_5M, 160);
+	spectrum_hold(5000);
+	spectrum_read();
+	CHECK(spec.sweeps >= 1);
+	CHECK(spec.bins[1] == spectrum_dbm_to_byte(-70) && spec.bins[0] == spectrum_dbm_to_byte(-120));
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(100);
+	board.radio = &fake_radio;
+	hw.sig[0].hz = 0;
+}
+
+static void refused(uint8_t why)
+{
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_REFUSED && spec.refused == why);
+	CHECK(sw.tunes == 0 && sw.begins == 0);
+}
+
+// What keeps the radio: no tune, a reason the screen can show
+static void test_spectrum_refusals(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_PTT, 1);
+	run(100);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(100);
+	refused(SPECTRUM_REFUSE_TX);
+	req(RREQ_PTT, 0);
+	run(500);
+	sm.hotspot = true;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	refused(SPECTRUM_REFUSE_HOTSPOT);
+	sm.hotspot = false;
+#if CONFIG_SFR
+	sm.sfr_rpt = true;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	refused(SPECTRUM_REFUSE_SFR);
+	sm.sfr_rpt = false;
+#endif
+#if CONFIG_SATELLITE_TLE
+	sm.satellite_session = true;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	refused(SPECTRUM_REFUSE_SATELLITE);
+	sm.satellite_session = false;
+#endif
+	spectrum_req(SPECTRUM_OP_START, 300000000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	refused(SPECTRUM_REFUSE_BAND);
+	// The debug link's detour holds the radio: busy, and the other way round its mark is refused
+	req2(RREQ_DETOUR, RADIO_DETOUR_MARK, 5000);
+	run(50);
+	CHECK(sm.view.detour.armed);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	refused(SPECTRUM_REFUSE_BUSY);
+	req2(RREQ_DETOUR, RADIO_DETOUR_RETURN, 0);
+	run(100);
+	CHECK(!sm.view.detour.armed);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(100);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP);
+	uint16_t count = sm.view.detour.count;
+	req2(RREQ_DETOUR, RADIO_DETOUR_MARK, 5000);
+	run(50);
+	CHECK(!sm.view.detour.armed);
+	req2(RREQ_DETOUR, RADIO_DETOUR_RETURN, 0);	// not the link's: the sweep goes on
+	run(50);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(100);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_OFF && sm.view.detour.count == count);	// the link's summary is its own
+	board.radio = &fake_radio;
+}
+
+// Monitor gives no sound from a swept receiver and comes back with the channel; a new plan that doesn't fit leaves the
+// old one going; a refused start leaves the last plan shown
+static void test_spectrum_monitor_and_plans(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	CHECK(sm.view.ch.mode == RADIO_MODE_FM);
+	req(RREQ_MONITOR, 1);
+	run(100);
+	CHECK(sm.view.monitor && hw.audio);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(100);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && !sm.view.monitor && !hw.audio);
+	req(RREQ_MONITOR, 0);
+	req(RREQ_MONITOR, 1);		// pressed again while sweeping: still no sound
+	spectrum_hold(400);
+	CHECK(!hw.audio);
+	spectrum_read();
+	uint32_t lo = spec.plan.lo_hz;
+	spectrum_req(SPECTRUM_OP_START, 300000000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && spec.refused == SPECTRUM_REFUSE_BAND && spec.plan.lo_hz == lo);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_100K, 16);
+	spectrum_hold(400);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && spec.refused == SPECTRUM_REFUSE_NONE && spec.plan.bins == 16);
+	CHECK(spec.sweeps > 0);
+	radio_spectrum_view_t last = spec;
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(100);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_OFF && sm.view.monitor && hw.audio);	// the home channel's monitor
+	req(RREQ_MONITOR, 0);
+	run(100);
+	CHECK(!hw.audio);
+	sm.hotspot = true;
+	spectrum_req(SPECTRUM_OP_START, 146940000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	sm.hotspot = false;
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_REFUSED && spec.plan.lo_hz == last.plan.lo_hz && spec.plan.bins == 16);
+	CHECK(memcmp(spec.bins, last.bins, sizeof(spec.bins)) == 0);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(50);
+	board.radio = &fake_radio;
+}
+
+// The screen gone without Back: the radio comes back on its own a lease after the last renewal, nothing saved
+static void test_spectrum_lease_expiry(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 1);		// Tone: CTCSS 100.0
+	run(500);
+	settings_stats_t s0, s1;
+	settings_get_stats(&s0);
+	spectrum_req(SPECTRUM_OP_START, 146940000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(3000);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && sw.ends == 0);
+	run(600);			// 800 ms after the last lease
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP);
+	run(300);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_OFF && sw.ends == 1);
+	CHECK(hw.rx_hz == 146940000 && same_tone(hw.rx_tone, (subtone_t){ TONE_CTCSS, 1000 }));
+	CHECK(sm.view.zone_pos == 1 && sm.view.ch.rx_hz == 146940000);
+	run(2000);
+	settings_get_stats(&s1);
+	CHECK(s1.saves == s0.saves && !s1.dirty);
+	board.radio = &fake_radio;
+}
+
+// A zone scan stops while the sweep runs and runs again after it
+static void test_spectrum_scan_resumes(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_SCAN, RSCAN_ZONE);
+	run(1000);
+	CHECK(sm.view.scan == SCAN_ZONE);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	CHECK(sm.view.scan == SCAN_OFF);
+	int rx0 = hw.rx_calls;
+	spectrum_hold(1000);
+	CHECK(hw.rx_calls == rx0);	// no channel steps while open
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(1000);
+	CHECK(sm.view.scan == SCAN_ZONE);
+	req(RREQ_SCAN, RSCAN_CANCEL);
+	run(200);
+	board.radio = &fake_radio;
+}
+
+// A DMR call on the home channel when the sweep starts: cut cleanly, and the channel comes back with its stack
+static void test_spectrum_start_mid_call(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	signal_on(0, 438500000, 30, no_tone);
+	req(RREQ_ZONE_POS, 5);
+	run(100);
+	hear_call(9, 1, 1, false);
+	CHECK(sm.view.dmr.state == RDMR_RX);
+	radio_dmr_call_t last = sm.view.dmr.last;
+	uint32_t last_ms = sm.view.dmr.last_ms;
+	spectrum_req(SPECTRUM_OP_START, 438500000, SPECTRUM_SPAN_1M, 160);
+	run(100);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP);
+	// Cut as a channel change cuts it: the stack stopped, the call view cleared, no half call in the last call
+	CHECK(sm.view.dmr.state == RDMR_IDLE && !sm.dmr_running && sm.view.dmr.call.dst == 0);
+	CHECK(sm.view.dmr.last.dst == last.dst && sm.view.dmr.last_ms == last_ms);
+	CHECK(!hw.audio);
+	spectrum_hold(400);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(500);
+	CHECK(hw.rx_hz == 438500000 && sm.view.ch.mode == RADIO_MODE_DMR && sm.dmr_running);
+	hw.sig[0].hz = 0;
+	board.radio = &fake_radio;
+}
+
+// A board without the hooks: rx() and status() a point, a settle apart
+static void test_spectrum_fallback(void)
+{
+	spectrum_start_test(&fake_radio);
+	spectrum_plan_t p;
+	CHECK(spectrum_plan_make(&p, 146520000, SPECTRUM_SPAN_100K, 16, 136000000, 174000000));
+	hw.sig[0].hz = spectrum_point_hz(&p, 8);	// status() hears a signal on its exact frequency
+	hw.sig[0].noise = 30;
+	hw.sig[0].dbm = -50;
+	int rx0 = hw.rx_calls;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_100K, 16);
+	spectrum_hold(2000);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && spec.sweeps >= 1 && spec.plan.points == 16);
+	CHECK(hw.rx_calls - rx0 >= 16);
+	CHECK(spec.bins[spectrum_point_bin(&p, 8)] == spectrum_dbm_to_byte(-50));
+	CHECK(spec.bins[spectrum_point_bin(&p, 2)] == spectrum_dbm_to_byte(-120));
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(100);
+	CHECK(hw.rx_hz == 146520000);
+	hw.sig[0].hz = 0;
+}
+#endif
+
 int main(void)
 {
 	test_scan_engine();
@@ -5744,6 +6086,16 @@ int main(void)
 	test_dmr_short_press_wake();
 	test_vibrate();
 	test_host_audio();
+#if CONFIG_SPECTRUM
+	test_spectrum_sweep_bins();
+	test_spectrum_max_of_points();
+	test_spectrum_refusals();
+	test_spectrum_monitor_and_plans();
+	test_spectrum_lease_expiry();
+	test_spectrum_scan_resumes();
+	test_spectrum_start_mid_call();
+	test_spectrum_fallback();
+#endif
 	printf("# radioFeaturesTest: %d checks, %s\n", checks, failures ? "FAILED" : "PASSED");
 	return failures != 0;
 }

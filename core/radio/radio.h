@@ -664,6 +664,44 @@ bool radio_detour_armed(void);
 void radio_get_detour(radio_detour_view_t *d);	// just the view's detour, for a caller short of stack
 #endif
 
+#if CONFIG_SPECTRUM
+#include "radio/spectrum_plan.h"
+// The spectrum analyzer (docs/spec/spectrum.md): the radio task sweeps the receiver around a frequency, holding the
+// radio through a detour that a lease keeps alive. Receive only
+typedef enum { SPECTRUM_OFF, SPECTRUM_SWEEP, SPECTRUM_LISTEN, SPECTRUM_REFUSED } spectrum_state_t;
+// Why a start was refused (SPECTRUM_REFUSED)
+typedef enum {
+	SPECTRUM_REFUSE_NONE,
+	SPECTRUM_REFUSE_TX,		// transmitting, or the PTT held
+	SPECTRUM_REFUSE_HOTSPOT,	// hotspot mode has the radio
+	SPECTRUM_REFUSE_SFR,		// the repeater role runs
+	SPECTRUM_REFUSE_SATELLITE,	// a satellite pass is tracked
+	SPECTRUM_REFUSE_BAND,		// no band holds the span around the center
+	SPECTRUM_REFUSE_BUSY,		// for now: settings wait for their save, or another tool holds the radio (try again)
+	SPECTRUM_REFUSE_MODE,		// a P25 or NXDN engine runs
+} spectrum_refuse_t;
+typedef enum { SPECTRUM_LISTEN_AUTO, SPECTRUM_LISTEN_FM, SPECTRUM_LISTEN_DMR } spectrum_listen_mode_t;
+typedef enum { SPECTRUM_HEARD_NONE, SPECTRUM_HEARD_CHECKING, SPECTRUM_HEARD_FM, SPECTRUM_HEARD_DMR } spectrum_heard_t;
+typedef struct {
+	uint8_t state, refused;		// spectrum_state_t, spectrum_refuse_t
+	uint16_t sweeps;		// completed sweeps: the bins change only when this moves
+	spectrum_plan_t plan;
+	uint8_t bins[SPECTRUM_BINS_MAX];	// the last complete sweep (spectrum_dbm_to_byte; 0 = none yet)
+	uint32_t listen_hz;
+	uint8_t listen_mode, heard;	// spectrum_listen_mode_t, spectrum_heard_t
+	int16_t live_dbm;
+} radio_spectrum_view_t;
+// RREQ_SPECTRUM's operation, arg bits 7:0
+#define SPECTRUM_OP_START	1	// arg2 = center Hz, arg bits 15:8 = spectrum_span_t, 23:16 = bins
+#define SPECTRUM_OP_STOP	2	// back to the channel now
+#define SPECTRUM_OP_LEASE	3	// still shown: the radio returns SPECTRUM_LEASE_MS after the last one
+// A start that is refused publishes SPECTRUM_REFUSED and its reason; SPECTRUM_REFUSE_BUSY clears, so ask again
+void radio_req_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins);
+void radio_req_spectrum_stop(void);
+void radio_req_spectrum_lease(void);
+void radio_get_spectrum(radio_spectrum_view_t *out);
+#endif
+
 // Requests (queued, handled by the radio task)
 void radio_req_channel_step(int8_t dir);	// next / previous channel in the zone, wraps
 void radio_req_zone_pos(uint16_t pos);		// jump to a position in the zone

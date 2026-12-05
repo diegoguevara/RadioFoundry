@@ -11,6 +11,7 @@
 #undef board
 extern board_t board;	// what the core's inline helpers read (ref_trim.h): the writable one, defined below
 #include "radio/radio_sm.h"
+#include "radio/radio_spectrum.h"
 #include "codeplug/codeplug_modes.h"
 #if CONFIG_APRS
 #include "aprs/aprs_beacon.h"	// APRS_WHY_*
@@ -4655,6 +4656,9 @@ void radio_req_tone_burst(bool on, uint32_t max_ms) { (void)on; (void)max_ms; }
 void radio_req_dtmf(char digit, bool down) { req(RREQ_DTMF, (uint8_t)digit | (down ? 0x100 : 0)); }
 bool radio_dtmf_ready(void) { return sm.view.dtmf_ready; }
 radio_state_t radio_get_state(void) { return (radio_state_t)sm.view.state; }
+#if CONFIG_SPECTRUM
+void radio_get_spectrum(radio_spectrum_view_t *v) { spectrum_engine_view(v); }
+#endif
 input_inject_t input_inject_ptt(bool down, uint32_t max_ms) { (void)down; (void)max_ms; return INPUT_INJ_OK; }
 void radio_req_scan(uint8_t cmd) { req(RREQ_SCAN, cmd); }
 void radio_req_vfo_step_size(uint32_t hz) { req(RREQ_VFO_STEP_SIZE, (int32_t)hz); }
@@ -13002,7 +13006,7 @@ static void test_t3_stun(void)
 }
 #endif
 
-#if CONFIG_RADIO_DETOUR
+#if CONFIG_RADIO_DETOUR && CONFIG_P25 && CONFIG_NXDN	// the build that runs the detour test (Makefile: radioCoreTestP25Nxdn)
 static void detour_req(uint8_t op, uint32_t backstop_ms)
 {
 	radio_req_t r = { RREQ_DETOUR, op, backstop_ms };
@@ -13356,7 +13360,7 @@ int main(void)
 #endif
 	test_dmr_data_glue();	// (last: the data service's state carries over)
 	test_factory_reset();
-#if CONFIG_RADIO_DETOUR
+#if CONFIG_RADIO_DETOUR && CONFIG_P25 && CONFIG_NXDN	// the build that runs the detour test (Makefile: radioCoreTestP25Nxdn)
 	test_detour();
 #endif
 	test_volume_step_of();

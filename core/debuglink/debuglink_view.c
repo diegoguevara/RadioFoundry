@@ -797,6 +797,9 @@ void debuglink_view_section(uint8_t section, const radio_view_t *v, dl_text_t *t
 	case DL_VIEW_SENSORS:
 		sensors_section(t);
 		break;
+	case DL_VIEW_SPECTRUM:
+		debuglink_view_spectrum(t);
+		break;
 	case DL_VIEW_T3:
 		debuglink_view_t3(v, t);
 		break;

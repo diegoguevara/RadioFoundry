@@ -7,7 +7,8 @@ The spectrum analyzer: the receiver measures the signal level at frequencies aro
 time, and the graph shows the levels. Receive only: nothing in it transmits. Which radios have it:
 [feature-matrix.md](../feature-matrix.md).
 
-Code: `core/radio/spectrum_plan.c` (which frequencies a sweep measures, the level byte), the board's sweep hooks
+Code: `core/radio/spectrum_plan.c` (which frequencies a sweep measures, the level byte), `core/radio/radio_spectrum.c`
+(the sweep's state and bins), `core/radio/radio_sm.c` (start, stop, stepping), the board's sweep hooks
 (`hal_radio_t.sweep_*`, section 3). Switch: `CONFIG_SPECTRUM` ([build-config.md](../build-config.md)).
 
 ## 1. The plan
@@ -62,3 +63,63 @@ are optional and come together: a board gives all four or none. Without them the
 A sweep stays in one band: a point in the other band would need that band's receiver supply and its own power-up time.
 
 The level is the same conversion the status poll uses, so a sweep and the channel's signal meter agree.
+
+## 4. The sweep
+
+The radio task owns the sweep. Other tasks ask for it through requests and read it through `radio_get_spectrum`.
+
+| Request | Effect |
+|---|---|
+| `radio_req_spectrum_start(center, span, bins)` | leaves the channel and starts sweeping. While sweeping, a new plan from its first point; with no plan for it, the old one goes on and `refused` is `BAND` |
+| `radio_req_spectrum_lease()` | keeps the sweep going: without one for `SPECTRUM_LEASE_MS` (1 s) the radio returns to its channel |
+| `radio_req_spectrum_stop()` | back to the channel; clears a refusal |
+
+### Leaving the channel
+
+The sweep borrows the receiver the way the debug link's detour does (`CONFIG_RADIO_DETOUR`, which `CONFIG_SPECTRUM`
+turns on). One owner at a time: a sweep is refused while the debug link holds the detour, and the reverse.
+
+| On start | |
+|---|---|
+| Scan | stopped; it resumes with the channel |
+| A call being received | cut as a channel change cuts it: no last-call entry |
+| Battery save | ended, so the receiver is awake |
+| Monitor | off, and the speaker closed for the whole sweep; the return restores monitor |
+| The channel, settings | untouched: nothing is saved, and the return restores the channel as it was |
+
+While sweeping the radio core runs nothing else: no reception, no scan, no APRS, no reload.
+
+### Refusals
+
+The state goes to `SPECTRUM_REFUSED` with a reason; nothing changes on the radio, and the last plan and bins stay.
+
+| `spectrum_refuse_t` | When |
+|---|---|
+| `TX` | transmitting, PTT held or transmit denied |
+| `HOTSPOT` | the hotspot is on |
+| `SFR` | a single-frequency repeater is running |
+| `SATELLITE` | a satellite pass is running or pending |
+| `BAND` | no plan for this center and span in the radio's band |
+| `BUSY` | the bench, the debug link's detour, an APRS packet on air, settings not yet saved (the detour holds the saves), or the board refused `sweep_begin` |
+| `MODE` | a P25 or NXDN receiver is running |
+
+### Stepping
+
+Each step reads the point tuned in the step before and tunes the next. The radio task sleeps between steps; it does
+not wait in a loop.
+
+| | With sweep hooks | Without |
+|---|---|---|
+| Wait per point | `sweep_settle_us` rounded up to ms, + 1 ms | `SCAN_SETTLE_MS` (50 ms) |
+| Tune, read | `sweep_tune`, `sweep_read` | `rx()`, `status()` (FM on the 12.5 kHz filter) |
+| Tune refused | the point again after `SPECTRUM_RETRY_MS` (10 ms) | `rx()` refused: same |
+| Read refused | the point tuned again at once, read after the settle | `status()` is never refused |
+
+Between points the radio task wakes only to step: it publishes the radio view on its tick and poll as before, not on every point.
+
+A bin keeps the strongest of its points. When the last point is read, the whole sweep is published at once and
+`sweeps` counts up; the next sweep starts from the first point.
+
+### Debug link
+
+View section 42, `spectrum` ([debuglink.md](debuglink.md)).
