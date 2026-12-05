@@ -209,6 +209,10 @@ endif
 ifneq ($(CONFIG_WATCHDOG),y)
 APP_SRC := $(filter-out core/app/watchdog.c,$(APP_SRC))
 endif
+# The spectrum analyzer's files of core/radio (core/radio is always globbed)
+ifneq ($(CONFIG_SPECTRUM),y)
+APP_SRC := $(filter-out core/radio/spectrum_plan.c,$(APP_SRC))
+endif
 # Single files of core/dmr, whose other files belong to other features
 ifeq ($(CONFIG_DMR_PRIVACY),y)
 APP_SRC += core/dmr/dmrPrivacy.c

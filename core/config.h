@@ -421,6 +421,11 @@
 #ifndef CONFIG_GPS_SKY
 #define CONFIG_GPS_SKY			CONFIG_GPS
 #endif
+// The spectrum analyzer (Tools > Spectrum): a live sweep of the signal level around the receive frequency and
+// listening at a peak (core/radio/spectrum_plan.c, docs/spec/spectrum.md). Receive only
+#ifndef CONFIG_SPECTRUM
+#define CONFIG_SPECTRUM			1
+#endif
 #ifndef CONFIG_NET_KISS
 #define CONFIG_NET_KISS			(CONFIG_NET_TCP && CONFIG_APRS_AFSK)
 #endif
