@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
 // The spectrum sweep's plan (spectrum_plan.h)
+#include <string.h>
 #include "spectrum_plan.h"
 
 #define BYTE_OFFSET_DBM	160
@@ -14,6 +15,7 @@ uint32_t spectrum_span_half_hz(spectrum_span_t s)
 bool spectrum_plan_make(spectrum_plan_t *p, uint32_t center_hz, spectrum_span_t s, uint8_t bins, uint32_t band_lo_hz,
 	uint32_t band_hi_hz)
 {
+	memset(p, 0, sizeof(*p));	// refused: an empty plan, which the helpers below answer with 0
 	uint32_t half = spectrum_span_half_hz(s);
 	if (half == 0u || bins == 0u || bins > SPECTRUM_BINS_MAX || band_hi_hz < band_lo_hz ||
 	    band_hi_hz - band_lo_hz < 2u * half) {
@@ -46,11 +48,17 @@ uint32_t spectrum_point_hz(const spectrum_plan_t *p, uint16_t i)
 
 uint8_t spectrum_point_bin(const spectrum_plan_t *p, uint16_t i)
 {
+	if (p->points == 0u) {
+		return 0;
+	}
 	return (uint8_t)((uint32_t)i * p->bins / p->points);
 }
 
 uint32_t spectrum_bin_hz(const spectrum_plan_t *p, uint8_t bin)
 {
+	if (p->bins == 0u) {
+		return 0;
+	}
 	// The points i with i * bins / points == bin: from ceil(bin * points / bins) to ceil((bin + 1) * points / bins) - 1
 	uint32_t first = ((uint32_t)bin * p->points + p->bins - 1u) / p->bins;
 	uint32_t last = (((uint32_t)bin + 1u) * p->points + p->bins - 1u) / p->bins - 1u;

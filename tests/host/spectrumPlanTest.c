@@ -98,6 +98,20 @@ static void test_plan_band_edge(void)
 	CHECK(!spectrum_plan_make(&p, 431000000u, SPECTRUM_SPAN_COUNT, 160, BAND_LO, BAND_HI));
 }
 
+// A refused plan is left empty, and the helpers stay safe on it (no division by zero)
+static void test_plan_refused_is_empty(void)
+{
+	spectrum_plan_t p;
+	memset(&p, 0xA5, sizeof p);
+	CHECK(!spectrum_plan_make(&p, 431000000u, SPECTRUM_SPAN_1M, 0, BAND_LO, BAND_HI));
+	CHECK(p.points == 0 && p.bins == 0 && p.step_hz == 0 && p.lo_hz == 0);
+	CHECK(spectrum_point_bin(&p, 5) == 0);
+	CHECK(spectrum_bin_hz(&p, 5) == 0);
+	CHECK(spectrum_point_hz(&p, 5) == 0);
+	uint8_t none[1] = { 0 };
+	CHECK(spectrum_peak_bin(none, 0) == 0);
+}
+
 static void test_spans(void)
 {
 	CHECK(spectrum_span_half_hz(SPECTRUM_SPAN_100K) == 100000u);
@@ -145,6 +159,7 @@ int main(void)
 	test_plan_narrow();
 	test_plan_128_bins();
 	test_plan_band_edge();
+	test_plan_refused_is_empty();
 	test_spans();
 	test_dbm_byte();
 	test_peak_floor();

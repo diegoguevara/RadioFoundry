@@ -34,7 +34,8 @@ typedef struct {
 // Half the span (each side of the center); 0 for an unknown span
 uint32_t spectrum_span_half_hz(spectrum_span_t s);
 // The plan around center_hz, shifted to lie inside [band_lo_hz, band_hi_hz] with its full width. False: the band is
-// narrower than the span, or bins is 0 or over SPECTRUM_BINS_MAX, or the span is unknown
+// narrower than the span, or bins is 0 or over SPECTRUM_BINS_MAX, or the span is unknown; the plan is then left empty
+// (no points), and the helpers below answer 0 for it
 bool spectrum_plan_make(spectrum_plan_t *p, uint32_t center_hz, spectrum_span_t s, uint8_t bins, uint32_t band_lo_hz,
 	uint32_t band_hi_hz);
 uint32_t spectrum_point_hz(const spectrum_plan_t *p, uint16_t i);
