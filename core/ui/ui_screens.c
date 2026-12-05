@@ -11,6 +11,7 @@
 #include "ui_svc_aprs.h"
 #include "cjk_font.h"	// CJK_FONT_H: the line height a CJK language needs (CONFIG_LANG_ZH)
 #include "config.h"
+#include "splash_image.h"	// SPLASH_IMAGE: the owner's boot screen image, when config/splash/ has one
 #include "codeplug/codeplug_modes.h"	// channel kinds: the mode word
 #if CONFIG_DMR_TRUNK
 #include "dmr/trunk/t3_ms.h"	// the engine's states, for the trunked status words
@@ -914,6 +915,10 @@ static int draw_wordmark(const font_t *f, int y)
 
 void ui_draw_splash(const char *board_name, const char *version, const char *line1, const char *line2)
 {
+#if SPLASH_IMAGE
+	if (splash_image_draw(board_name, version, line1, line2))
+		return;
+#endif
 	int w = gfx_width(), h = gfx_height();
 	const ui_layout_t *L = &ui_layout;
 	gfx_clear(ui_col.bg);
