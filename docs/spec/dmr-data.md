@@ -95,6 +95,9 @@ dmr_data_api.h (UI, debug link)                  sms_inbox_*, sms_send, dmr_sign
   response above is still sent.
 - Replies (responses, TMS ACKs, CSBK answers) wait in a 4-entry queue; one still queued after 5 s, or not started
   within 3 s for want of a clear channel, is dropped: the sender has given up (gotcha 5.7).
+- A reply waits on the channel it answers. A change of channel (`channelKey`: the frequencies, slot or color code)
+  drops a CSBK answer not sent yet and the queued replies: one held where the radio can't transmit (receive only,
+  the spectrum listening) never goes out on another channel.
 
 ## 4. CSBK signaling
 

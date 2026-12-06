@@ -102,7 +102,7 @@ The state goes to `SPECTRUM_REFUSED` with a reason; nothing changes on the radio
 | `SFR` | a single-frequency repeater is running |
 | `SATELLITE` | a satellite pass is running or pending |
 | `BAND` | no plan for this center and span in the radio's band |
-| `BUSY` | the bench, the debug link's detour, an APRS packet on air, settings not yet saved (the detour holds the saves), or the board refused `sweep_begin` |
+| `BUSY` | the bench, the debug link's detour, an APRS packet on air, settings not yet saved (the detour holds the saves), a DMR emergency running or about to start, or the board refused `sweep_begin` |
 | `MODE` | a P25 or NXDN receiver is running |
 
 ### Stepping
@@ -174,3 +174,23 @@ or a forced mode, starts afresh.
 
 The board goes back into its sweep, the speaker closes, `view.ch` is the home channel again and the sweep goes on
 where it was. A refused `sweep_begin` returns the radio to its channel with `BUSY`.
+
+## 6. No transmission
+
+While the spectrum holds the receiver, sweeping or listening, nothing transmits. `tx_held` refuses every keying
+(`key_tx`), so the rule covers each path at once: PTT, VOX, DMR data and its answers, APRS, CW ID, tone bursts.
+
+| What | While open |
+|---|---|
+| PTT (the radio's own) | denied with `TXDENY_SPECTRUM`: the deny tone and "Leave Spectrum first". The sweep or the listen goes on |
+| PTT from a host audio session | refused with no deny at the radio; the host reads the spectrum's state |
+| VOX | not keyed |
+| DMR answers (call alert ack, radio check, data responses) | not sent. An answer held there never goes out after the return: the data service drops it when the channel changes ([dmr-data.md](dmr-data.md) 3) |
+| An APRS beacon due | waits; it goes at the return, its listen before talk first |
+| A satellite pass | not started; it starts at the first update after the return |
+| Emergency key (`CONFIG_DMR_EMERGENCY`) | ends the spectrum at once (the return), then the alarm or hot mic runs on the home channel |
+
+Requests that would retune, scan, change the listened channel or transmit are refused while open: those flagged
+`RQ_RETUNES` or `RQ_SELECTED`, and `RQ_NOT_SPECTRUM` (monitor, privacy, the hotspot's, scan, dual watch, tone burst,
+DTMF, the satellite arm, trunking, the air bench). Volume, beeps, settings, focus, reload and power off still work.
+Settings a host changes while open are live only until the return, which puts back the stored ones.

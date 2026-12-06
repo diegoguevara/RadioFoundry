@@ -1214,6 +1214,9 @@ void radio_sm_satellite_update(radio_sm_t *sm, bool enabled, uint8_t record_inde
 		changed(sm);
 		return;
 	}
+	if (!sm->satellite_session && SPECTRUM_HELD(sm)) {
+		return;		// the pass starts at the next update after the spectrum ends (it refuses to start in one)
+	}
 	if (!sm->satellite_session) {
 		bool restoring = sm->satellite_pending && sm->satellite_restore_config_pending &&
 				 satellite_same_channel(sm);
@@ -1646,11 +1649,12 @@ static bool sfr_repeats_now(void)
 
 // Every keying of the transmitter goes through here. What holds for the whole radio, whatever keys it (PTT, a reply,
 // trunking, the hotspot, a CW ID, a beacon), is checked here and not only by each path: TX inhibit, a hardware option
-// still pending, a critical battery. The test TX limit (tx_limit.h) refuses what it doesn't allow, as a board that
-// can't key there would
+// still pending, a critical battery, the spectrum holding the receiver. The test TX limit (tx_limit.h) refuses what it
+// doesn't allow, as a board that can't key there would
 static bool tx_held(const radio_sm_t *sm)
 {
-	return sm->set.tx_inhibit || (board_hwopt_pending() != NULL) || (sm->batt.level == BATT_CRITICAL);
+	return sm->set.tx_inhibit || (board_hwopt_pending() != NULL) || (sm->batt.level == BATT_CRITICAL) ||
+	       SPECTRUM_HELD(sm);
 }
 
 static bool key_tx(const radio_sm_t *sm, uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
@@ -1670,6 +1674,9 @@ static uint8_t tx_check(const radio_sm_t *sm)
 	const channel_t *ch = &sm->view.ch;
 	// A trunked channel's frequencies are the system's: checked when it keys (p25t_tick, p25t_burst)
 	bool trunk = ch->kind == CODEPLUG_KIND_P25_TRUNK;
+	if (SPECTRUM_HELD(sm)) {
+		return TXDENY_SPECTRUM;	// first: the view's channel may be the one listened to, not the user's
+	}
 	if (sm->set.tx_inhibit || (!trunk && !tx_limit_allows(ch->tx_hz))) {
 		return TXDENY_INHIBIT;		// the test TX limit denies PTT as the inhibit does
 	}
@@ -3388,8 +3395,17 @@ static void emergency_save(uint32_t now_ms)
 static uint32_t t3_base_talk_id(bool *group);
 #endif
 
+#if CONFIG_SPECTRUM
+static bool detour_return(radio_sm_t *sm, uint8_t why, uint32_t now_ms);
+#endif
+
 static void emergency_tick(radio_sm_t *sm, uint32_t now_ms)
 {
+#if CONFIG_SPECTRUM
+	if (SPECTRUM_HELD(sm) && (dmr_emergency_start_pending() || dmr_emergency_in_progress())) {
+		detour_return(sm, RADIO_DETOUR_WHY_ASKED, now_ms);	// the emergency wins: the home channel, then the alarm
+	}
+#endif
 	dmr_emergency_channel_t c = {
 		.can_transmit = data_can_send(sm),
 		.talk_id = sm->manual ? sm->manual_id : sm->talk_id,
@@ -7295,6 +7311,12 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 		deny(sm, TXDENY_HOTSPOT);	// the host link transmits for the hotspot; PTT does nothing until it ends
 		return;
 	}
+#if CONFIG_SPECTRUM
+	if (SPECTRUM_HELD(sm)) {
+		deny(sm, TXDENY_SPECTRUM);	// the screen says to leave it; the sweep or the listen goes on
+		return;
+	}
+#endif
 #if CONFIG_AIR_RAW
 	if (sm->air_bench) {
 		deny(sm, TXDENY_BENCH);	// the air interface bench transmits; PTT does nothing until it ends
@@ -8903,6 +8925,11 @@ static uint8_t spectrum_refusal(const radio_sm_t *sm)
 	if (BENCH_HELD(sm) || (sm->detour_owner != 0 && sm->detour_owner != DETOUR_OWNER_SPECTRUM)) {
 		return SPECTRUM_REFUSE_BUSY;
 	}
+#if CONFIG_DMR_EMERGENCY
+	if (dmr_emergency_start_pending() || dmr_emergency_in_progress()) {
+		return SPECTRUM_REFUSE_BUSY;	// the emergency would end it at the next tick (emergency_tick)
+	}
+#endif
 	return SPECTRUM_REFUSE_NONE;
 }
 
@@ -9459,6 +9486,9 @@ enum {
 	RQ_KEEP_ROAM	= 1u << 2,	// a roaming search carries on
 	RQ_RETUNES	= 1u << 3,	// changes what the receiver is tuned to: a scan ends first (it stays where it is)
 	RQ_SELECTED	= 1u << 4,	// acts on the channel the receiver is on: in dual watch the selected one
+	// Refused while the spectrum has the receiver, as RQ_RETUNES and RQ_SELECTED are: it would transmit, take the
+	// receiver or change what is listened to (docs/spec/spectrum.md 6)
+	RQ_NOT_SPECTRUM	= 1u << 5,
 };
 
 static const uint8_t req_flags[RREQ_COUNT] = {
@@ -9494,6 +9524,26 @@ static const uint8_t req_flags[RREQ_COUNT] = {
 	[RREQ_DMR_CALL_BACK] = RQ_SELECTED,
 	[RREQ_DMR_TARGET_CLEAR] = RQ_SELECTED,
 	[RREQ_DMR_HEAR_ALL] = RQ_SELECTED,
+	[RREQ_MONITOR] = RQ_NOT_SPECTRUM,
+	[RREQ_DMR_PRIVACY] = RQ_NOT_SPECTRUM,
+	[RREQ_HS_ENTER] = RQ_NOT_SPECTRUM,
+	[RREQ_HS_FREQ] = RQ_NOT_SPECTRUM,
+	[RREQ_HS_POWER] = RQ_NOT_SPECTRUM,
+	[RREQ_HS_CWID] = RQ_NOT_SPECTRUM,
+	[RREQ_SCAN] = RQ_NOT_SPECTRUM,
+	[RREQ_SCAN_VFO] = RQ_NOT_SPECTRUM,
+	[RREQ_DUAL] = RQ_NOT_SPECTRUM,
+	[RREQ_TONE_BURST] = RQ_NOT_SPECTRUM,
+	[RREQ_TONE_BURST_KEY] = RQ_NOT_SPECTRUM,
+	[RREQ_DTMF] = RQ_NOT_SPECTRUM,
+#if CONFIG_SATELLITE_TLE
+	[RREQ_SATELLITE_ARM] = RQ_NOT_SPECTRUM,
+#endif
+	[RREQ_T3] = RQ_NOT_SPECTRUM,
+	[RREQ_T3_POLL] = RQ_NOT_SPECTRUM,
+	[RREQ_T3_DIAL] = RQ_NOT_SPECTRUM,
+	[RREQ_AIR_BENCH] = RQ_NOT_SPECTRUM,
+	[RREQ_AIR_TX] = RQ_NOT_SPECTRUM,
 };
 
 // --- The requests' own work (radio_sm_request). busy: transmitting, a hotspot or the air bench has the radio ---
@@ -9648,6 +9698,11 @@ static void ptt_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 		ptt_up(sm, now_ms);
 		return;
 	}
+#if CONFIG_SPECTRUM
+	if (req->arg == 2 && SPECTRUM_HELD(sm)) {
+		return;		// a host's audio: no deny tone at the radio for it, the host reads the spectrum's state
+	}
+#endif
 	if (!sm->ptt) {
 		sm->host_audio = req->arg == 2;	// a transmission keeps the source it started with
 #if CONFIG_NET_USRP
@@ -10113,6 +10168,9 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 {
 	sm->led_now = now_ms;
 	uint8_t flags = req->type < RREQ_COUNT ? req_flags[req->type] : 0;
+	if (SPECTRUM_HELD(sm) && (flags & (RQ_RETUNES | RQ_SELECTED | RQ_NOT_SPECTRUM)) != 0) {
+		return;		// the screen leaves the spectrum first; PTT is refused with its reason (ptt_down)
+	}
 	if ((flags & (RQ_ALERT | RQ_KEEP_APRS)) == 0) {
 		aprs_rf_abort(sm, now_ms);	// the user does something: an APRS transmission gives way
 	}

@@ -6701,6 +6701,37 @@ static void test_vfo_dmr_data(void)
 }
 #endif
 
+#if CONFIG_SPECTRUM
+// Listening to DMR in the spectrum: a call alert to us is heard, and no acknowledgment goes out (nothing transmits)
+static void test_spectrum_no_replies(void)
+{
+	dmr_start(true);
+	uint32_t hz = sm.view.ch.rx_hz;
+	radio_req_t r = { RREQ_SPECTRUM, (int32_t)(SPECTRUM_OP_START | ((uint32_t)SPECTRUM_SPAN_1M << 8) | (160u << 16)), hz };
+	radio_sm_request(&sm, &r, now);
+	run(200);
+	r.arg = (int32_t)(SPECTRUM_OP_LISTEN | ((uint32_t)SPECTRUM_LISTEN_DMR << 8));
+	radio_sm_request(&sm, &r, now);
+	run(200);
+	CHECK(sm.view.spectrum_listen && sm.view.ch.mode == RADIO_MODE_DMR && sm.dmr_running);
+	unsigned n0 = sim.air_count;
+	int tx0 = hw.tx_calls;
+	csbk_rx(DMR_CSBKO_CALL_ALERT, 9996543, 9999876, sm.view.ch.color_code);
+	run(50);
+	CHECK(sm.view.state == RS_RX);		// heard
+	for (int i = 0; i < 5; i++) {
+		r.arg = SPECTRUM_OP_LEASE;
+		radio_sm_request(&sm, &r, now);
+		run(200);
+	}
+	CHECK(sim.air_count == n0 && hw.tx_calls == tx0);
+	r.arg = SPECTRUM_OP_STOP;
+	radio_sm_request(&sm, &r, now);
+	run(200);
+	CHECK(!sm.view.spectrum_listen && sm.view.ch.rx_hz == hz && hw.tx_calls == tx0);
+}
+#endif
+
 static void test_dmr_data_glue(void)
 {
 	uint8_t kind;
@@ -13357,6 +13388,9 @@ int main(void)
 #endif
 #if CONFIG_NXDN
 	test_nxdn();
+#endif
+#if CONFIG_SPECTRUM
+	test_spectrum_no_replies();
 #endif
 	test_dmr_data_glue();	// (last: the data service's state carries over)
 	test_factory_reset();

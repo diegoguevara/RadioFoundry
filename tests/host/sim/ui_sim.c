@@ -1028,6 +1028,10 @@ uint16_t codeplug_zone_add_index(void) { return codeplug_zone_count(); }
 // The sim keeps no settings record: nothing to note for a power cut (zone_settle.c, zoneEditTest covers it)
 void zone_settle_begin(bool deleted, uint16_t index) { (void)deleted; (void)index; }
 void zone_edit_settle(void) {}
+#if CONFIG_RADIO_DETOUR
+// No detour in the sim (the spectrum's or the debug link's): the settings are never held from the zone editor
+bool settings_held(void) { return false; }
+#endif
 
 // A new zone (index = the count) goes last: the sim has no slots to reuse
 bool codeplug_set_zone(uint16_t index, const zone_t *z)

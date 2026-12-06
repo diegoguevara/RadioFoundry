@@ -5003,6 +5003,11 @@ msgid "Encrypted channels can't send text"
 msgstr "Pas de texte sur canal chiffré"
 
 #: core/ui/ui_screens.c
+msgctxt "DENY_WHY_SPECTRUM"
+msgid "Spectrum open: PTT off"
+msgstr "Spectre ouvert: PTT off"
+
+#: core/ui/ui_screens.c
 msgctxt "DENY_WHY_P25T_NO_CC"
 msgid "No control channel"
 msgstr "Pas de canal contrôle"
@@ -5121,6 +5126,11 @@ msgstr "Arrêter le banc sur PC"
 msgctxt "DENY_FIX_REPORT_BASEBAND"
 msgid "Report the baseband version"
 msgstr "Signalez la version bande de base"
+
+#: core/ui/ui_screens.c
+msgctxt "DENY_FIX_LEAVE_SPECTRUM"
+msgid "Leave Spectrum first"
+msgstr "Quitter Spectre d'abord"
 
 #: core/ui/ui_screens.c
 msgctxt "DENY_FIX_CHECK_SYSTEM"

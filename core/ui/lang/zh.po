@@ -5005,6 +5005,11 @@ msgid "Encrypted channels can't send text"
 msgstr "加密信道无法发送消息"
 
 #: core/ui/ui_screens.c
+msgctxt "DENY_WHY_SPECTRUM"
+msgid "Spectrum open: PTT off"
+msgstr "扫频已打开：PTT 关闭"
+
+#: core/ui/ui_screens.c
 msgctxt "DENY_WHY_P25T_NO_CC"
 msgid "No control channel"
 msgstr "未找到网络"
@@ -5123,6 +5128,11 @@ msgstr "在电脑上结束测试台"
 msgctxt "DENY_FIX_REPORT_BASEBAND"
 msgid "Report the baseband version"
 msgstr "请报告基带版本"
+
+#: core/ui/ui_screens.c
+msgctxt "DENY_FIX_LEAVE_SPECTRUM"
+msgid "Leave Spectrum first"
+msgstr "请先退出扫频"
 
 #: core/ui/ui_screens.c
 msgctxt "DENY_FIX_CHECK_SYSTEM"

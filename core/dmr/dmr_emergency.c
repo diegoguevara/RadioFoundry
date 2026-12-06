@@ -112,6 +112,14 @@ bool dmr_emergency_in_progress(void)
 	return state == DMR_EMERGENCY_ALARM || state == DMR_EMERGENCY_HOT_MIC || state == DMR_EMERGENCY_ACTIVE;
 }
 
+bool dmr_emergency_start_pending(void)
+{
+	lock();
+	bool p = mbox.start;
+	unlock();
+	return p;
+}
+
 void dmr_emergency_target(uint32_t *id, bool *private_call)
 {
 	*id = target_id;

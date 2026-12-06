@@ -669,6 +669,29 @@ static int countCsbk(uint8_t opcode, uint32_t dst)
 	return n;
 }
 
+// An answer held while the channel can't transmit goes once it can, on that channel; never on another
+static void testAnswerHeldToItsChannel(void)
+{
+	reset();
+	settings.callAlertAck = true;
+	ch.canTransmit = false;
+	receiveCSBK(DMR_CSBKO_CALL_ALERT, DMR_FID_ETSI, 0, OUR_ID, RADIO_A);
+	runMainTask(500);
+	CHECK(events[DMR_DATA_EV_CALL_ALERT] == 1 && sentCount == 0);
+	ch.canTransmit = true;
+	runMainTask(500);
+	CHECK(countCsbk(DMR_CSBKO_CALL_ALERT_ACK, RADIO_A) == 1);
+	ch.canTransmit = false;
+	receiveCSBK(DMR_CSBKO_CALL_ALERT, DMR_FID_ETSI, 0, OUR_ID, RADIO_B);
+	runMainTask(500);
+	ch.channelKey = 2;		// another frequency, slot or color code
+	ch.canTransmit = true;
+	runMainTask(1000);
+	CHECK(countCsbk(DMR_CSBKO_CALL_ALERT_ACK, RADIO_B) == 0 && sentCount == 1);
+	ch.channelKey = 1;
+	runMainTask(10);
+}
+
 // Call alert and radio check, received and sent
 static void testSignaling(void)
 {
@@ -2802,6 +2825,7 @@ int main(void)
 	testArsPowerOff();
 	testLrrp();
 	testSignaling();
+	testAnswerHeldToItsChannel();
 	testRadioCheckForms();
 #if CONFIG_DMR_TMS
 	ipSettings(DMR_UDPC_AUTO, DMR_IPC_OFF, 0, 0, 0);

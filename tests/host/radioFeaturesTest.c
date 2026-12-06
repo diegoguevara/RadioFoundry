@@ -29,6 +29,7 @@
 #if CONFIG_DMR_PRIVACY
 #include "dmr/dmrPrivacy.h"
 #endif
+#include "dmr/dmr_emergency.h"
 #endif
 
 static int failures;
@@ -6221,6 +6222,157 @@ static void test_spectrum_resume(void)
 	board.radio = &fake_radio;
 }
 
+// ---- no transmission while the spectrum is open (docs/spec/spectrum.md 6) ----
+
+// PTT, sweeping or listening: refused with its reason, nothing keyed, the spectrum goes on. After the stop it talks
+static void test_spectrum_ptt_hint(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	int tx0 = hw.tx_calls;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	spectrum_read();
+	uint16_t s0 = spec.sweeps;
+	req(RREQ_PTT, 1);
+	CHECK(sm.view.state == RS_TX_DENIED && sm.view.tx_deny == TXDENY_SPECTRUM && hw.tx_calls == tx0);
+	spectrum_hold(1000);
+	req(RREQ_PTT, 0);
+	spectrum_hold(400);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && spec.sweeps > s0 && sm.view.state != RS_TX_DENIED);
+	// Listening: the view's channel is the listened one; it is refused all the same
+	signal_on(0, 146940000, 30, no_tone);
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(400);
+	CHECK(sm.view.state == RS_RX);
+	req(RREQ_PTT, 1);
+	CHECK(sm.view.state == RS_TX_DENIED && sm.view.tx_deny == TXDENY_SPECTRUM && hw.tx_calls == tx0);
+	req(RREQ_PTT, 0);
+	spectrum_hold(400);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_LISTEN && sm.view.ch.rx_hz == 146940000 && hw.tx_calls == tx0);
+	hw.sig[0].hz = 0;
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	req(RREQ_PTT, 1);
+	CHECK(sm.view.state == RS_TX && hw.tx_calls == tx0 + 1 && hw.tx_hz == 146520000);
+	req(RREQ_PTT, 0);
+	run(500);
+	board.radio = &fake_radio;
+}
+
+// A host's audio session asking to talk: refused without a deny at the radio; the spectrum as it was
+static void test_spectrum_host_ptt_refused(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	int tx0 = hw.tx_calls;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	uint8_t st = sm.view.state;
+	req(RREQ_PTT, 2);
+	CHECK(hw.tx_calls == tx0 && sm.view.state == st && sm.view.tx_deny == TXDENY_NONE && !sm.ptt && !sm.host_audio);
+	spectrum_hold(400);
+	req(RREQ_PTT, 0);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && hw.tx_calls == tx0);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	board.radio = &fake_radio;
+}
+
+// While open, VOX keys nothing and the requests that would retune, scan or transmit are refused; the ones that only
+// set a level still work
+static void test_spectrum_requests_held(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	settings(set_vox_all);
+	run(100);
+	int tx0 = hw.tx_calls;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	hw.mic = 90;
+	spectrum_hold(1000);
+	CHECK(hw.tx_calls == tx0 && !sm.view.vox_keyed);
+	signal_on(0, 146940000, 30, no_tone);
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(1000);
+	hw.sig[0].hz = 0;
+	spectrum_hold(1000);		// past the received audio's guard
+	CHECK(hw.tx_calls == tx0 && !sm.view.vox_keyed);
+	hw.mic = 0;
+	req(RREQ_CH_STEP, 1);
+	req(RREQ_ZONE_POS, 4);
+	req(RREQ_MONITOR, 0);
+	req(RREQ_SCAN, RSCAN_ZONE);
+	req(RREQ_TONE_BURST, 1);
+	req(RREQ_POWER, 1);
+	spectrum_hold(400);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_LISTEN && sm.view.ch.rx_hz == 146940000 && sm.view.monitor);
+	CHECK(sm.view.scan == SCAN_OFF && !sm.view.tone_burst && hw.tx_calls == tx0);
+	req(RREQ_VOLUME, 3);
+	CHECK(sm.vol_step == 3);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	CHECK(sm.view.zone_pos == 0 && sm.view.ch.rx_hz == 146520000);
+	settings(set_vox_off);
+	board.radio = &fake_radio;
+}
+
+#if CONFIG_DMR_EMERGENCY
+// The emergency key while listening elsewhere: the spectrum ends before anything keys, and the hot mic talks on the
+// home channel's frequency
+static void test_spectrum_emergency_wins(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 5);		// DMR 438.500, TG 9
+	run(300);
+	dmr_emergency_settings_t es;
+	dmr_emergency_settings_default(&es);
+	es.mode = DMR_EMERGENCY_MODE_CALL;
+	es.hot_mic_s = 1;
+	dmr_emergency_set_settings(&es);
+	run(50);
+	int tx0 = hw.tx_calls;
+	spectrum_req(SPECTRUM_OP_START, 438500000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	signal_on(0, 439000000, 30, no_tone);
+	spectrum_listen_req(439000000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(400);
+	CHECK(sm.view.ch.rx_hz == 439000000 && sm.view.spectrum_listen);
+	CHECK(dmr_emergency_start());
+	run(50);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_OFF && !sm.view.spectrum_listen && sm.view.ch.rx_hz == 438500000);
+	CHECK(dmr_emergency_state() == DMR_EMERGENCY_HOT_MIC && sm.view.state == RS_TX);
+	CHECK(hw.tx_calls == tx0 + 1 && hw.tx_hz == 438500000);
+	run(2500);			// the hot mic over: still in emergency
+	CHECK(dmr_emergency_state() == DMR_EMERGENCY_ACTIVE && sm.view.state != RS_TX);
+	// In emergency the spectrum doesn't start: it would be ended at once
+	spectrum_req(SPECTRUM_OP_START, 438500000, SPECTRUM_SPAN_1M, 160);
+	run(50);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_REFUSED && spec.refused == SPECTRUM_REFUSE_BUSY && sm.view.ch.rx_hz == 438500000);
+	dmr_emergency_cancel();
+	run(1000);
+	CHECK(sm.view.state != RS_TX);
+	spectrum_req(SPECTRUM_OP_START, 438500000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	hw.sig[0].hz = 0;
+	board.radio = &fake_radio;
+}
+#endif
+
 // The screen gone without Back: the radio comes back on its own a lease after the last renewal, nothing saved
 static void test_spectrum_lease_expiry(void)
 {
@@ -6411,6 +6563,12 @@ int main(void)
 	test_spectrum_privacy_not_applied();
 #endif
 	test_spectrum_resume();
+	test_spectrum_ptt_hint();
+	test_spectrum_host_ptt_refused();
+	test_spectrum_requests_held();
+#if CONFIG_DMR_EMERGENCY
+	test_spectrum_emergency_wins();
+#endif
 #endif
 	printf("# radioFeaturesTest: %d checks, %s\n", checks, failures ? "FAILED" : "PASSED");
 	return failures != 0;
