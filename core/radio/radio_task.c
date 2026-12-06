@@ -804,6 +804,11 @@ void radio_req_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins)
 }
 void radio_req_spectrum_stop(void) { post(RREQ_SPECTRUM, SPECTRUM_OP_STOP, pdMS_TO_TICKS(50)); }
 void radio_req_spectrum_lease(void) { post(RREQ_SPECTRUM, SPECTRUM_OP_LEASE, pdMS_TO_TICKS(20)); }
+void radio_req_spectrum_listen(uint32_t hz, uint8_t mode)
+{
+	post_pair(RREQ_SPECTRUM, (int32_t)(SPECTRUM_OP_LISTEN | ((uint32_t)mode << 8)), hz, pdMS_TO_TICKS(50));
+}
+void radio_req_spectrum_resume(void) { post(RREQ_SPECTRUM, SPECTRUM_OP_RESUME, pdMS_TO_TICKS(50)); }
 // The engine publishes its sweeps for any task (spectrum_engine_view): no view lock
 void radio_get_spectrum(radio_spectrum_view_t *out) { spectrum_engine_view(out); }
 #endif

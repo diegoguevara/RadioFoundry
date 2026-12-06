@@ -26,6 +26,9 @@
 #include "radio/radio_keys.h"
 #if CONFIG_SPECTRUM
 #include "radio/radio_spectrum.h"
+#if CONFIG_DMR_PRIVACY
+#include "dmr/dmrPrivacy.h"
+#endif
 #endif
 
 static int failures;
@@ -51,6 +54,7 @@ static struct {
 	subtone_t rx_tone;
 	int rx_calls;
 	int tx_calls;
+	int set_modes[4];	// set_mode() calls, by radio_mode_t
 	uint32_t tx_hz;
 	int tx_off_calls;
 	bool audio;
@@ -101,7 +105,7 @@ static bool ambeVoiceTxToneBusy(void)
 }
 
 static void r_init(void) {}
-static void r_set_mode(radio_mode_t m) { (void)m; }
+static void r_set_mode(radio_mode_t m) { hw.set_modes[m < 4 ? m : 3]++; }
 static bool r_rx(uint32_t hz, radio_bw_t bw, const subtone_t *t)
 {
 	(void)bw;
@@ -5917,6 +5921,306 @@ static void test_spectrum_monitor_and_plans(void)
 	board.radio = &fake_radio;
 }
 
+// ---- listening (spectrum.md 5) ----
+
+static void spectrum_listen_req(uint32_t hz, uint8_t mode) { spectrum_req(SPECTRUM_OP_LISTEN, hz, mode, 0); }
+
+// A DMR voice call on 438.5 MHz to talkgroup tg from 9995555, its sync from burst A on, start ms from now
+static void dmr_on_air(uint32_t tg, uint32_t start_ms)
+{
+	signal_on(0, 438500000, 30, no_tone);
+	hw.sig[0].tdma = true;
+	air.on = true;
+	air.hz = 438500000;
+	air.t0 = now + start_ms;
+	air.dst = tg;
+	air.lc_at = 1;
+}
+static void air_off(void)
+{
+	air.on = false;
+	hw.sig[0].hz = 0;
+	hw.sig[0].tdma = false;
+}
+
+// Listening tunes the receiver once, as a temporary channel the view shows; the stop brings the home channel back
+static void test_spectrum_listen_tunes_once(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	uint32_t home = sm.view.ch.rx_hz;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	int rx0 = hw.rx_calls;
+	spectrum_listen_req(145300000, SPECTRUM_LISTEN_AUTO);
+	spectrum_hold(1000);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_LISTEN && spec.listen_hz == 145300000 && spec.heard == SPECTRUM_HEARD_NONE);
+	CHECK(hw.rx_calls == rx0 + 1 && hw.rx_hz == 145300000 && sw.ends == 1);
+	CHECK(sm.view.ch.rx_hz == 145300000 && sm.view.ch.bw == RADIO_BW_12K5 && sm.view.ch.rx_only);
+	CHECK(sm.view.ch.mode == RADIO_MODE_DMR && sm.view.monitor && sm.view.dmr.hear_all && sm.view.spectrum_listen);
+	CHECK(hw.tx_calls == 0);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_OFF && sw.ends == 1 && !sm.view.spectrum_listen);
+	CHECK(sm.view.ch.rx_hz == home && hw.rx_hz == home && !sm.view.monitor);
+	board.radio = &fake_radio;
+}
+
+// A DMR call on the listened frequency: found DMR within the check, played whatever its talkgroup, in last heard
+static void test_spectrum_listen_dmr(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	spectrum_req(SPECTRUM_OP_START, 438500000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	dmr_on_air(732, 100);
+	int fm_sets = hw.set_modes[RADIO_MODE_FM];
+	uint32_t t0 = now;
+	spectrum_listen_req(438500000, SPECTRUM_LISTEN_AUTO);
+	uint32_t found = 0;
+	for (int i = 0; i < 60 && found == 0; i++) {
+		spectrum_hold(200);
+		spectrum_read();
+		if (spec.heard == SPECTRUM_HEARD_DMR) {
+			found = now - t0;
+		}
+	}
+	CHECK(found != 0 && found <= SPECTRUM_DMR_CHECK_MS);
+	spectrum_hold(600);		// the call's LC: at the end of its first superframe
+	CHECK(sm.view.dmr.state == RDMR_RX && sm.view.dmr.call.dst == 732 && sm.view.dmr.call.src == 9995555);
+	CHECK(hw.set_modes[RADIO_MODE_FM] == fm_sets && sm.view.ch.mode == RADIO_MODE_DMR);
+	spectrum_hold(1000);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_DMR);	// a call with its sync in it: never taken for FM
+	air_off();
+	spectrum_hold(1400);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_DMR && sm.view.dmr.last.dst == 732 && sm.view.dmr.last.src == 9995555);
+	CHECK(hw.tx_calls == 0);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	board.radio = &fake_radio;
+}
+
+// An FM carrier: checked for DMR, then FM. The FM memory plays its next carrier at once; after 5 s quiet, a check again
+static void test_spectrum_listen_fm_then_memory(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	signal_on(0, 146940000, 30, no_tone);
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_AUTO);
+	spectrum_hold(200);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_CHECKING && sm.view.ch.mode == RADIO_MODE_DMR && !hw.audio);
+	spectrum_hold(600);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_FM && sm.view.ch.mode == RADIO_MODE_FM && hw.audio);
+	CHECK(spec.live_dbm == -80);
+	int dmr_sets = hw.set_modes[RADIO_MODE_DMR];
+	hw.sig[0].hz = 0;		// the station stops: the other one answers 2 s later
+	spectrum_hold(2000);
+	signal_on(0, 146940000, 30, no_tone);
+	spectrum_hold(200);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_FM && sm.view.ch.mode == RADIO_MODE_FM && hw.audio);
+	CHECK(hw.set_modes[RADIO_MODE_DMR] == dmr_sets);	// played at once, no DMR check in between
+	hw.sig[0].hz = 0;		// 6 s quiet: another station may start, checked again
+	spectrum_hold(6000);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_NONE && sm.view.ch.mode == RADIO_MODE_DMR);
+	signal_on(0, 146940000, 30, no_tone);
+	spectrum_hold(200);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_CHECKING);
+	// Another frequency forgets it; the same one again within the quiet keeps it
+	spectrum_hold(600);
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_AUTO);
+	run(50);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_FM && sm.view.ch.mode == RADIO_MODE_FM);
+	spectrum_listen_req(146960000, SPECTRUM_LISTEN_AUTO);
+	run(50);
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_NONE && sm.view.ch.mode == RADIO_MODE_DMR);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	hw.sig[0].hz = 0;
+	board.radio = &fake_radio;
+}
+
+// A weak FM carrier whose reading drops for one poll in four still makes it through the DMR check
+static void test_spectrum_listen_flicker(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_AUTO);
+	for (int i = 0; i < 48; i++) {
+		hw.sig[0].hz = i % 4 == 3 ? 0 : 146940000;
+		hw.sig[0].noise = 30;
+		if (i % 8 == 0) {
+			spectrum_req(SPECTRUM_OP_LEASE, 0, 0, 0);
+		}
+		run(RADIO_POLL_MS);
+	}
+	spectrum_read();
+	CHECK(spec.heard == SPECTRUM_HEARD_FM && sm.view.ch.mode == RADIO_MODE_FM);
+	// Gone for longer than the hold before the window ends: the check starts over
+	spectrum_listen_req(146960000, SPECTRUM_LISTEN_AUTO);
+	for (int i = 0; i < 48; i++) {
+		hw.sig[0].hz = i % 12 < 6 ? 146960000 : 0;	// 150 ms on, 150 ms off
+		if (i % 8 == 0) {
+			spectrum_req(SPECTRUM_OP_LEASE, 0, 0, 0);
+		}
+		run(RADIO_POLL_MS);
+	}
+	spectrum_read();
+	CHECK(spec.heard != SPECTRUM_HEARD_FM && sm.view.ch.mode == RADIO_MODE_DMR);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	hw.sig[0].hz = 0;
+	board.radio = &fake_radio;
+}
+
+// A forced mode: no check and no memory. FM never sets the board to DMR, DMR never to FM
+static void test_spectrum_listen_forced(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	spectrum_req(SPECTRUM_OP_START, 438500000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	dmr_on_air(9, 100);
+	int dmr_sets = hw.set_modes[RADIO_MODE_DMR];
+	spectrum_listen_req(438500000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(1600);
+	spectrum_read();
+	CHECK(spec.listen_mode == SPECTRUM_LISTEN_FM && spec.heard == SPECTRUM_HEARD_FM);
+	CHECK(hw.set_modes[RADIO_MODE_DMR] == dmr_sets && sm.view.ch.mode == RADIO_MODE_FM && hw.audio);
+	air_off();
+	signal_on(0, 438500000, 30, no_tone);	// an FM carrier now, heard as DMR
+	spectrum_listen_req(438500000, SPECTRUM_LISTEN_DMR);
+	run(50);
+	int fm_sets = hw.set_modes[RADIO_MODE_FM];
+	spectrum_hold(1600);
+	spectrum_read();
+	CHECK(spec.listen_mode == SPECTRUM_LISTEN_DMR && spec.heard == SPECTRUM_HEARD_DMR);
+	CHECK(hw.set_modes[RADIO_MODE_FM] == fm_sets && sm.view.ch.mode == RADIO_MODE_DMR);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	hw.sig[0].hz = 0;
+	board.radio = &fake_radio;
+}
+
+#if CONFIG_VFO
+// From the VFO: the listened frequency never becomes the VFO's, and nothing is saved
+static void test_spectrum_listen_from_vfo(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_VFO, 1);
+	req(RREQ_VFO_SET, 146550000);
+	CHECK(sm.view.vfo && sm.view.ch.rx_hz == 146550000);
+	spectrum_read();
+	for (int i = 0; i < 30 && spec.state != SPECTRUM_SWEEP; i++) {
+		run(1000);		// the VFO's frequency saved first: the start waits for it (BUSY)
+		spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+		run(50);
+		spectrum_read();
+	}
+	CHECK(spec.state == SPECTRUM_SWEEP);
+	settings_stats_t s0, s1;
+	settings_get_stats(&s0);
+	spectrum_listen_req(145300000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(600);
+	CHECK(sm.view.vfo && sm.view.ch.rx_hz == 145300000 && sm.vfo_ch.rx_hz == 146550000);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(3000);
+	settings_get_stats(&s1);
+	CHECK(sm.view.vfo && sm.view.ch.rx_hz == 146550000 && hw.rx_hz == 146550000);
+	CHECK(s1.saves == s0.saves && !s1.dirty);
+	req(RREQ_VFO, 0);
+	run(200);
+	board.radio = &fake_radio;
+}
+#endif
+
+#if CONFIG_DMR_PRIVACY
+// The home channel's privacy key stays with it: the listened frequency decodes with none
+static void test_spectrum_privacy_not_applied(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	sm.privacy_type = DMR_PRIVACY_MOTOROLA_BP;
+	sm.privacy_key = 1;
+	req(RREQ_ZONE_POS, 5);
+	run(200);
+	CHECK(sm.view.ch.mode == RADIO_MODE_DMR && sm.view.dmr.privacy);
+	spectrum_req(SPECTRUM_OP_START, 438500000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	spectrum_listen_req(438500000, SPECTRUM_LISTEN_DMR);
+	spectrum_hold(400);
+	CHECK(sm.view.ch.mode == RADIO_MODE_DMR && !sm.view.dmr.privacy);
+	spectrum_req(SPECTRUM_OP_STOP, 0, 0, 0);
+	run(200);
+	CHECK(sm.view.zone_pos == 5);
+	sm.privacy_type = DMR_PRIVACY_OFF;
+	sm.privacy_key = 0;
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	board.radio = &fake_radio;
+}
+#endif
+
+// Resume: sweeping again, the speaker closed, the home channel in the view; a start while listening resumes too; the
+// lease running out while listening brings the home channel back
+static void test_spectrum_resume(void)
+{
+	spectrum_start_test(&fake_radio_sweep);
+	req(RREQ_ZONE_POS, 0);
+	run(200);
+	uint32_t home = sm.view.ch.rx_hz;
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_1M, 160);
+	spectrum_hold(400);
+	signal_on(0, 146940000, 30, no_tone);
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(400);
+	CHECK(hw.audio && sm.view.ch.rx_hz == 146940000);
+	spectrum_req(SPECTRUM_OP_RESUME, 0, 0, 0);
+	run(50);
+	spectrum_read();
+	uint16_t s0 = spec.sweeps;
+	CHECK(spec.state == SPECTRUM_SWEEP && !hw.audio && sw.begins == 2 && sw.ends == 1);
+	CHECK(sm.view.ch.rx_hz == home && !sm.view.monitor && !sm.view.spectrum_listen);
+	CHECK(spec.heard == SPECTRUM_HEARD_NONE && spec.live_dbm == 0 && spec.listen_hz == 146940000);
+	spectrum_hold(1600);
+	spectrum_read();
+	CHECK(spec.sweeps > s0 && !hw.audio);
+	// A start while listening: sweeping with the new plan
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(200);
+	spectrum_req(SPECTRUM_OP_START, 146520000, SPECTRUM_SPAN_100K, 16);
+	spectrum_hold(400);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_SWEEP && spec.plan.bins == 16 && sw.begins == 3 && sm.view.ch.rx_hz == home);
+	// Listening outlives no screen: no lease, the home channel back
+	spectrum_listen_req(146940000, SPECTRUM_LISTEN_FM);
+	spectrum_hold(200);
+	run(1300);
+	spectrum_read();
+	CHECK(spec.state == SPECTRUM_OFF && sw.ends == 3 && !hw.audio);
+	CHECK(sm.view.ch.rx_hz == home && hw.rx_hz == home && !sm.view.monitor);
+	hw.sig[0].hz = 0;
+	board.radio = &fake_radio;
+}
+
 // The screen gone without Back: the radio comes back on its own a lease after the last renewal, nothing saved
 static void test_spectrum_lease_expiry(void)
 {
@@ -6095,6 +6399,18 @@ int main(void)
 	test_spectrum_scan_resumes();
 	test_spectrum_start_mid_call();
 	test_spectrum_fallback();
+	test_spectrum_listen_tunes_once();
+	test_spectrum_listen_dmr();
+	test_spectrum_listen_fm_then_memory();
+	test_spectrum_listen_flicker();
+	test_spectrum_listen_forced();
+#if CONFIG_VFO
+	test_spectrum_listen_from_vfo();
+#endif
+#if CONFIG_DMR_PRIVACY
+	test_spectrum_privacy_not_applied();
+#endif
+	test_spectrum_resume();
 #endif
 	printf("# radioFeaturesTest: %d checks, %s\n", checks, failures ? "FAILED" : "PASSED");
 	return failures != 0;

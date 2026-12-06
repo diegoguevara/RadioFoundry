@@ -497,6 +497,8 @@ typedef struct {
 	bool spec_hooks;		// through the board's sweep hooks, else rx() and status()
 	bool spec_pending;		// a point is tuned and its level not read yet
 	uint32_t spec_due_ms;		// when the next point's step is due
+	bool spec_listen;		// listening: view.ch is the listened frequency, the sweep paused
+	uint32_t spec_tuned_ms;		// listening: when the receiver was last tuned (its readings settle after)
 #endif
 	bool power_off_req;		// RREQ_POWER_OFF seen
 	bool power_off_busy;		// still sending what has to go out before the supply drops

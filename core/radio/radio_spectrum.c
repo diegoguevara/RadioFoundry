@@ -17,6 +17,15 @@ static struct {
 	spectrum_plan_t plan;
 	uint8_t shown[SPECTRUM_BINS_MAX];	// the last complete sweep
 	uint8_t work[SPECTRUM_BINS_MAX];	// the sweep being measured
+	// Listening: what the view shows, then the automatic check's own
+	uint32_t listen_hz;
+	uint8_t listen_mode, heard;	// spectrum_listen_mode_t, spectrum_heard_t
+	int16_t live_dbm;
+	bool fm;			// automatic: this frequency was found FM (the FM memory)
+	bool dmr_seen;			// automatic: DMR sync heard here since the listen began
+	bool checking;			// automatic: a carrier with no sync since check_ms
+	uint32_t check_ms;
+	uint32_t carrier_ms;		// the last carrier or sync heard
 } e;
 
 static void write_begin(void)
@@ -88,6 +97,11 @@ void spectrum_engine_set_state(uint8_t state, uint8_t refused)
 	write_begin();
 	e.state = state;
 	e.refused = refused;
+	if (state != SPECTRUM_LISTEN) {
+		e.heard = SPECTRUM_HEARD_NONE;	// valid while listening only; listen_hz stays, the last one listened to
+		e.live_dbm = 0;
+		e.checking = false;
+	}
 	write_end();
 }
 
@@ -108,6 +122,76 @@ void spectrum_engine_view(radio_spectrum_view_t *out)
 		out->sweeps = e.sweeps;
 		out->plan = e.plan;
 		memcpy(out->bins, e.shown, sizeof(out->bins));
+		out->listen_hz = e.listen_hz;
+		out->listen_mode = e.listen_mode;
+		out->heard = e.heard;
+		out->live_dbm = e.live_dbm;
 		ORDER();
 	} while ((seq & 1u) != 0 || seq != e.seq);
+}
+
+uint8_t spectrum_listen_begin(uint32_t hz, uint8_t mode, bool dmr, uint32_t now_ms)
+{
+	if (!dmr || mode > SPECTRUM_LISTEN_DMR) {
+		mode = SPECTRUM_LISTEN_FM;
+	}
+	// The FM memory belongs to one frequency, heard automatically, and lapses with the quiet
+	bool keep = e.fm && hz == e.listen_hz && mode == SPECTRUM_LISTEN_AUTO && now_ms - e.carrier_ms < SPECTRUM_FM_QUIET_MS;
+	write_begin();
+	e.state = SPECTRUM_LISTEN;
+	e.refused = SPECTRUM_REFUSE_NONE;
+	e.listen_hz = hz;
+	e.listen_mode = mode;
+	e.live_dbm = 0;
+	e.fm = keep;
+	e.dmr_seen = e.checking = false;
+	e.heard = mode == SPECTRUM_LISTEN_FM || keep ? SPECTRUM_HEARD_FM :
+		  mode == SPECTRUM_LISTEN_DMR ? SPECTRUM_HEARD_DMR : SPECTRUM_HEARD_NONE;
+	write_end();
+	return e.heard == SPECTRUM_HEARD_FM ? RADIO_MODE_FM : RADIO_MODE_DMR;
+}
+
+bool spectrum_listen_poll(uint32_t now_ms, bool carrier, bool sync, int16_t dbm, uint8_t *mode)
+{
+	bool retune = false;
+	uint8_t heard = e.heard;
+	if (carrier || sync) {
+		e.carrier_ms = now_ms;
+	}
+	if (e.listen_mode != SPECTRUM_LISTEN_AUTO) {
+		// Forced: no check, no memory
+	} else if (e.fm) {
+		if (!carrier && now_ms - e.carrier_ms >= SPECTRUM_FM_QUIET_MS) {
+			e.fm = false;		// quiet long enough for another station: check the next carrier again
+			heard = SPECTRUM_HEARD_NONE;
+			*mode = RADIO_MODE_DMR;
+			retune = true;
+		}
+	} else if (sync) {
+		e.dmr_seen = true;
+		e.checking = false;
+		heard = SPECTRUM_HEARD_DMR;
+	} else if (carrier || (e.checking && now_ms - e.carrier_ms < SPECTRUM_CARRIER_HOLD_MS)) {
+		if (!e.checking) {
+			e.checking = true;
+			e.check_ms = now_ms;
+			heard = SPECTRUM_HEARD_CHECKING;
+		} else if (now_ms - e.check_ms >= SPECTRUM_DMR_CHECK_MS) {
+			e.fm = true;		// a carrier with no DMR sync for the whole window
+			e.checking = false;
+			heard = SPECTRUM_HEARD_FM;
+			*mode = RADIO_MODE_FM;
+			retune = true;
+		}
+	} else if (e.checking) {
+		e.checking = false;	// gone before the check decided
+		heard = e.dmr_seen ? SPECTRUM_HEARD_DMR : SPECTRUM_HEARD_NONE;
+	}
+	if (heard != e.heard || dbm != e.live_dbm) {
+		write_begin();
+		e.heard = heard;
+		e.live_dbm = dbm;
+		write_end();
+	}
+	return retune;
 }

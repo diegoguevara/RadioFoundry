@@ -511,6 +511,10 @@ typedef struct {
 				// mode instead); 0 none. Set at power-up only
 	codeplug_source_t source;
 	bool hotspot;		// the radio is an MMDVM hotspot: the host link drives the modem, channel keys are off
+#if CONFIG_SPECTRUM
+	bool spectrum_listen;	// ch is the spectrum's listened frequency, a temporary channel: zone_pos and channel_number
+				// are still the home channel's, which comes back when the spectrum ends
+#endif
 	uint8_t hs_power;	// the board power level the hotspot keys, while hotspot
 	// Scan (CONFIG_SCAN; all 0 otherwise)
 	uint8_t scan;		// scan_kind_t: 0 off, 1 zone, 2 VFO, 3 dual watch
@@ -695,10 +699,16 @@ typedef struct {
 #define SPECTRUM_OP_START	1	// arg2 = center Hz, arg bits 15:8 = spectrum_span_t, 23:16 = bins
 #define SPECTRUM_OP_STOP	2	// back to the channel now
 #define SPECTRUM_OP_LEASE	3	// still shown: the radio returns SPECTRUM_LEASE_MS after the last one
+#define SPECTRUM_OP_LISTEN	4	// arg2 = Hz, arg bits 15:8 = spectrum_listen_mode_t: the sweep pauses, the speaker plays
+#define SPECTRUM_OP_RESUME	5	// back to sweeping (a start while listening does it too)
 // A start that is refused publishes SPECTRUM_REFUSED and its reason; SPECTRUM_REFUSE_BUSY clears, so ask again
 void radio_req_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins);
 void radio_req_spectrum_stop(void);
 void radio_req_spectrum_lease(void);
+// While sweeping or listening (else ignored): the receiver on hz as a temporary channel, 12.5 kHz, digital monitor
+// on; view.ch is that channel until the resume or the return. Nothing transmits
+void radio_req_spectrum_listen(uint32_t hz, uint8_t mode);
+void radio_req_spectrum_resume(void);
 void radio_get_spectrum(radio_spectrum_view_t *out);
 #endif
 

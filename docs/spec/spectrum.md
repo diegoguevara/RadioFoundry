@@ -73,6 +73,8 @@ The radio task owns the sweep. Other tasks ask for it through requests and read 
 | `radio_req_spectrum_start(center, span, bins)` | leaves the channel and starts sweeping. While sweeping, a new plan from its first point; with no plan for it, the old one goes on and `refused` is `BAND` |
 | `radio_req_spectrum_lease()` | keeps the sweep going: without one for `SPECTRUM_LEASE_MS` (1 s) the radio returns to its channel |
 | `radio_req_spectrum_stop()` | back to the channel; clears a refusal |
+| `radio_req_spectrum_listen(hz, mode)` | the sweep pauses and the receiver plays `hz` (section 5) |
+| `radio_req_spectrum_resume()` | back to sweeping from listening; a start while listening resumes too |
 
 ### Leaving the channel
 
@@ -123,3 +125,52 @@ A bin keeps the strongest of its points. When the last point is read, the whole 
 ### Debug link
 
 View section 42, `spectrum` ([debuglink.md](debuglink.md)).
+
+## 5. Listening
+
+The receiver leaves the sweep and plays one frequency. The radio holds it exactly as while sweeping: the lease, the
+return and what it restores are the same, and listening never outlives the screen.
+
+### The listened frequency
+
+It is a temporary channel: `view.ch` is it until the resume or the return, so the home screen, the host API and the
+debug link report what the receiver is on. `view.spectrum_listen` says so: `zone_pos` and `channel_number` are still
+the home channel's. Nothing is saved; the home channel comes back as it was.
+
+| Field | Value |
+|---|---|
+| Frequency | `hz`, receive only |
+| Filter | 12.5 kHz |
+| Tones | none |
+| Monitor | on: FM plays with the squelch open; DMR hears any color code, both timeslots and every talkgroup |
+| Own DMR ID | the radio's |
+| Privacy and AES keys | none: they belong to the home channel, and an encrypted call stays encrypted |
+
+Calls heard go to last heard and the call log as on any channel. While listening the radio sends no APRS and takes no
+APRS job (held until the return).
+
+### FM or DMR
+
+`spectrum_listen_mode_t`: `AUTO`, `FM`, `DMR`. A forced mode is used as is, with no check. Without `CONFIG_DMR`,
+and in an AM or broadcast listen band, every listen is FM. `heard` and `live_dbm` are valid while listening only:
+any other state shows `NONE` and 0; `listen_hz` keeps the last frequency listened to. The automatic check takes scan's readings: a carrier from the noise reading, or on DMR from the
+strength reading too, after `SCAN_SETTLE_MS`; sync from bursts heard within `RADIO_SCAN_DMR_SYNC_AGE_MS`.
+
+| State (`spectrum_heard_t`) | Receiver | Next |
+|---|---|---|
+| `NONE` | DMR | sync: `DMR`. A carrier: `CHECKING` |
+| `CHECKING` | DMR | sync: `DMR`. The carrier for `SPECTRUM_DMR_CHECK_MS` (450 ms) with none: `FM`, retuned in FM. A gap shorter than `SPECTRUM_CARRIER_HOLD_MS` (150 ms) still counts as carrier (a weak signal's reading flickers); the carrier gone longer: back to `NONE` or `DMR` |
+| `DMR` | DMR | as `NONE`: a later carrier with no sync is checked again |
+| `FM` | FM | every carrier plays at once. `SPECTRUM_FM_QUIET_MS` (5 s) with none: `NONE`, retuned in DMR |
+
+DMR voice carries its sync in one burst of each 360 ms superframe, so a receiver tuned just after one waits about
+410 ms: the window is that plus a margin. Only the first transmission on an FM frequency loses its first 450 ms; the
+replies of a conversation play whole.
+
+The FM memory is one frequency's. Listening to the same frequency again within the quiet keeps it; another frequency,
+or a forced mode, starts afresh.
+
+### Resume
+
+The board goes back into its sweep, the speaker closes, `view.ch` is the home channel again and the sweep goes on
+where it was. A refused `sweep_begin` returns the radio to its channel with `BUSY`.

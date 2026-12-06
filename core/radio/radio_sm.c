@@ -146,9 +146,13 @@ enum { AIR_HEARD_NONE, AIR_HEARD_PENDING, AIR_HEARD_PLAYED, AIR_HEARD_OTHER };
 #define BENCH_HELD(sm)		false
 #endif
 #if CONFIG_SPECTRUM
-#define SPECTRUM_HELD(sm)	((sm)->spec_on)		// the spectrum sweep has the receiver
+#define SPECTRUM_HELD(sm)	((sm)->spec_on)		// the spectrum has the receiver, sweeping or listening
+#define SPECTRUM_LISTENING(sm)	((sm)->spec_on && (sm)->spec_listen)	// on a frequency of its own, as a channel
+#define SPECTRUM_SWEEPING(sm)	((sm)->spec_on && !(sm)->spec_listen)	// stepped by radio_sm_spectrum
 #else
 #define SPECTRUM_HELD(sm)	false
+#define SPECTRUM_LISTENING(sm)	false
+#define SPECTRUM_SWEEPING(sm)	false
 #endif
 
 static const uint32_t vfo_start_hz[] = { 146520000, 145500000, 446000000, 433500000 };
@@ -826,7 +830,7 @@ static void outputs(radio_sm_t *sm)
 {
 	bool tx = sm->view.state == RS_TX;
 	// A sweep's receiver is on no channel: monitor or not, the speaker stays closed (docs/spec/spectrum.md 3)
-	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch) && !SPECTRUM_HELD(sm);
+	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch) && !SPECTRUM_SWEEPING(sm);
 	bool open = !tx && fm && (sm->view.monitor || sm->view.state == RS_RX || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
 	bool green = open;
 	bool digital_rx = false;
@@ -2031,7 +2035,8 @@ static void dmr_configure(radio_sm_t *sm)
 #endif
 	bool privacy = false;
 #if CONFIG_DMR_PRIVACY
-	privacy = ch->kind != CODEPLUG_KIND_DMR_AES && sm->privacy_type != DMR_PRIVACY_OFF;
+	// Not on the spectrum's listened frequency: the key belongs to the home channel (spectrum.md 5)
+	privacy = ch->kind != CODEPLUG_KIND_DMR_AES && sm->privacy_type != DMR_PRIVACY_OFF && !SPECTRUM_LISTENING(sm);
 	if (privacy) {
 		privacy_key.type = (dmrPrivacyType_t)sm->privacy_type;
 		privacy_key.key = sm->privacy_key;
@@ -5586,7 +5591,9 @@ static bool dmr_strength_heard(const radio_sm_t *sm, int16_t rssi_dbm)
 		sq = RADIO_SQUELCH_MAX;
 	}
 	int16_t above = (int16_t)((sq - 1) * RADIO_SQL_DB_PER_STEP), floor_dbm;
-	if (scan_floor(&sm->scan, &floor_dbm) && rssi_dbm <= floor_dbm + RADIO_DMR_SQL_L1_FLOOR_DB + above) {
+	// The floor is the running scan's; the spectrum's listened frequency has none (the last scan's was elsewhere)
+	if (!SPECTRUM_LISTENING(sm) && scan_floor(&sm->scan, &floor_dbm) &&
+	    rssi_dbm <= floor_dbm + RADIO_DMR_SQL_L1_FLOOR_DB + above) {
 		return false;
 	}
 	return rssi_dbm > RADIO_DMR_SQL_L1_DBM + above;
@@ -8918,12 +8925,61 @@ static bool spectrum_band(uint32_t center_hz, uint32_t *lo_hz, uint32_t *hi_hz)
 	return false;
 }
 
+// The home channel as the view held it when listening began: put back for the sweep that resumes. The detour's return
+// restores the channel itself. Normal RAM, as the sweep's bins (radio_spectrum.c)
+static channel_t spec_home_ch;
+
+// Into the sweep from the receiver on a channel (the home one, or the listened one): the call stack off, the board in
+// its sweep or FM for the fallback. False: the board refused, and the radio went back to its channel
+static bool spectrum_sweep_enter(radio_sm_t *sm, uint32_t now_ms)
+{
+	end_reception(sm, now_ms);
+	dmr_end(sm);
+	sm->view.monitor = false;	// the return puts back the home channel's (detour_mark kept it)
+	sm->spec_hooks = spectrum_hooks();
+	if (sm->spec_hooks) {
+		if (!board.radio->sweep_begin(RADIO_BW_12K5)) {
+			detour_return(sm, RADIO_DETOUR_WHY_ASKED, now_ms);
+			spectrum_refuse(sm, SPECTRUM_REFUSE_BUSY);
+			return false;
+		}
+	} else if (sm->board_mode != RADIO_MODE_FM) {
+		sm->board_mode = RADIO_MODE_FM;		// the level is read in FM; the return sets the channel's mode
+		board.radio->set_mode(RADIO_MODE_FM);
+	}
+	sm->spec_on = true;
+	sm->spec_listen = false;
+	sm->spec_pending = false;
+	sm->spec_due_ms = now_ms;
+	spectrum_engine_set_state(SPECTRUM_SWEEP, SPECTRUM_REFUSE_NONE);
+	outputs(sm);
+	changed(sm);
+	return true;
+}
+
+// Back to sweeping from listening: the view's channel the home one again
+static bool spectrum_resume(radio_sm_t *sm, uint32_t now_ms)
+{
+	if (!SPECTRUM_LISTENING(sm)) {
+		return SPECTRUM_SWEEPING(sm);
+	}
+	bool ok = spectrum_sweep_enter(sm, now_ms);
+	if (ok) {
+		sm->view.ch = spec_home_ch;
+		sm->view.spectrum_listen = false;
+	}
+	return ok;
+}
+
 static void spectrum_start(radio_sm_t *sm, uint32_t center_hz, uint8_t span, uint8_t bins, uint32_t now_ms)
 {
 	uint32_t lo_hz, hi_hz;
 	if (sm->spec_on) {
-		// Another span or center while sweeping: a new plan, the radio still held. None for these: the old plan
-		// goes on, and the refusal says why the screen's request didn't take
+		// Another span or center: a new plan, the radio still held (listening: the sweep resumes with it). None
+		// for these: the old plan goes on, and the refusal says why the screen's request didn't take
+		if (!spectrum_resume(sm, now_ms)) {
+			return;
+		}
 		if (spectrum_band(center_hz, &lo_hz, &hi_hz) && spectrum_engine_begin(center_hz, span, bins, lo_hz, hi_hz)) {
 			sm->spec_pending = false;
 			sm->spec_due_ms = now_ms;
@@ -8952,9 +9008,6 @@ static void spectrum_start(radio_sm_t *sm, uint32_t center_hz, uint8_t span, uin
 	}
 	// The receiver is ours: no scan stepping it, no call or squelch on it, no battery save putting it to sleep
 	scan_stop(sm, true, now_ms);
-	end_reception(sm, now_ms);
-	dmr_end(sm);
-	sm->view.monitor = false;	// the return puts back the home channel's (detour_mark kept it)
 #if CONFIG_BATTERY_SAVE
 	if (sm->save_on) {
 		if (sm->save_asleep) {
@@ -8964,37 +9017,92 @@ static void spectrum_start(radio_sm_t *sm, uint32_t center_hz, uint8_t span, uin
 		sm->view.rx_sleeping = false;
 	}
 #endif
-	sm->spec_hooks = spectrum_hooks();
-	if (sm->spec_hooks) {
-		if (!board.radio->sweep_begin(RADIO_BW_12K5)) {
-			detour_return(sm, RADIO_DETOUR_WHY_ASKED, now_ms);
-			spectrum_refuse(sm, SPECTRUM_REFUSE_BUSY);
-			return;
-		}
-	} else if (sm->board_mode != RADIO_MODE_FM) {
-		sm->board_mode = RADIO_MODE_FM;		// the level is read in FM; the return sets the channel's mode
-		board.radio->set_mode(RADIO_MODE_FM);
+	if (spectrum_sweep_enter(sm, now_ms)) {
+		(void)spectrum_engine_begin(center_hz, span, bins, lo_hz, hi_hz);	// the same plan as checked above
 	}
-	(void)spectrum_engine_begin(center_hz, span, bins, lo_hz, hi_hz);	// the same plan as checked above
-	sm->spec_on = true;
-	sm->spec_pending = false;
-	sm->spec_due_ms = now_ms;
-	spectrum_engine_set_state(SPECTRUM_SWEEP, SPECTRUM_REFUSE_NONE);
-	outputs(sm);
-	changed(sm);
 }
 
-// Out of the sweep, from the detour's return before it tunes the channel
+// The listened frequency as the view's channel (decision B): 12.5 kHz, no tones, receive only, no privacy, digital
+// monitor on (FM: the squelch open; DMR: any color code, both timeslots, every talkgroup), tuned as a channel is
+static void spectrum_listen_tune(radio_sm_t *sm, uint32_t hz, uint8_t mode, uint32_t now_ms)
+{
+	channel_t *c = &sm->view.ch;
+	memset(c, 0, sizeof(*c));
+	c->rx_hz = c->tx_hz = hz;
+	c->mode = mode;
+	c->bw = RADIO_BW_12K5;
+	c->rx_tone.type = c->tx_tone.type = TONE_NONE;
+	c->power = CODEPLUG_POWER_DEFAULT;
+	c->rx_only = true;
+	c->timeslot = 1;
+	c->system = 0xFF;
+	sm->view.monitor = true;
+	sm->view.spectrum_listen = true;
+	sm->spec_tuned_ms = now_ms;
+	tune(sm, now_ms);
+}
+
+static void spectrum_listen(radio_sm_t *sm, uint32_t hz, uint8_t mode, uint32_t now_ms)
+{
+	uint32_t lo_hz, hi_hz;
+	if (!sm->spec_on || !spectrum_band(hz, &lo_hz, &hi_hz)) {
+		return;		// not ours, or a frequency the radio can't receive
+	}
+	if (!sm->spec_listen) {
+		if (sm->spec_hooks) {
+			board.radio->sweep_end();	// tune() below calls rx(), which restores the mode's receiver
+		}
+		spec_home_ch = sm->view.ch;
+		sm->spec_listen = true;
+		sm->spec_pending = false;
+	}
+	if (radio_listen_band(hz)) {
+		mode = SPECTRUM_LISTEN_FM;	// an AM or broadcast band: tune() plays it so, never DMR
+	}
+	uint8_t m = spectrum_listen_begin(hz, mode, CONFIG_DMR != 0, now_ms);
+	spectrum_listen_tune(sm, hz, m, now_ms);
+}
+
+// Each status poll while listening: carrier and sync as scan reads them (scan_service), the automatic check on them.
+// True when it retuned
+static bool spectrum_listen_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_ms)
+{
+	bool settled = now_ms - sm->spec_tuned_ms >= SCAN_SETTLE_MS;	// the readings before are the last tune's
+	bool carrier = settled && carrier_heard(sm, st->noise);
+	bool sync = false;
+#if CONFIG_DMR
+	if (sm->view.ch.mode == RADIO_MODE_DMR) {
+#if CONFIG_SCAN
+		// Some receivers' noise reading stays put on a DMR signal while its strength rises
+		carrier = carrier || (settled && dmr_strength_heard(sm, st->rssi_dbm));
+#endif
+		uint32_t heard_ms;
+		sync = sm->view.dmr.state == RDMR_RX || sm->view.dmr.state == RDMR_RX_OTHER ||
+		       (dmr_call_last_activity(&heard_ms) && (int32_t)(heard_ms - sm->spec_tuned_ms) >= SCAN_SETTLE_MS &&
+			now_ms - heard_ms <= RADIO_SCAN_DMR_SYNC_AGE_MS);
+	}
+#endif
+	uint8_t mode;
+	if (!spectrum_listen_poll(now_ms, carrier, sync, st->rssi_dbm, &mode)) {
+		return false;
+	}
+	spectrum_listen_tune(sm, sm->view.ch.rx_hz, mode, now_ms);
+	return true;
+}
+
+// Out of the sweep or the listen, from the detour's return before it tunes the channel
 static void spectrum_leave(radio_sm_t *sm)
 {
 	if (!sm->spec_on) {
 		return;
 	}
-	if (sm->spec_hooks) {
-		board.radio->sweep_end();
+	if (sm->spec_hooks && !sm->spec_listen) {
+		board.radio->sweep_end();	// listening: the board left its sweep already
 	}
 	sm->spec_on = false;
+	sm->spec_listen = false;
 	sm->spec_pending = false;
+	sm->view.spectrum_listen = false;
 	spectrum_engine_set_state(SPECTRUM_OFF, SPECTRUM_REFUSE_NONE);
 }
 
@@ -9018,6 +9126,12 @@ static void spectrum_request(radio_sm_t *sm, const radio_req_t *req, uint32_t no
 			(void)detour_mark(sm, DETOUR_OWNER_SPECTRUM, SPECTRUM_LEASE_MS, now_ms);	// moves the deadline
 		}
 		break;
+	case SPECTRUM_OP_LISTEN:
+		spectrum_listen(sm, req->arg2, (uint8_t)(a >> 8), now_ms);
+		break;
+	case SPECTRUM_OP_RESUME:
+		(void)spectrum_resume(sm, now_ms);
+		break;
 	default:
 		break;
 	}
@@ -9025,8 +9139,8 @@ static void spectrum_request(radio_sm_t *sm, const radio_req_t *req, uint32_t no
 
 uint32_t radio_sm_spectrum(radio_sm_t *sm, uint32_t now_ms)
 {
-	if (!sm->spec_on) {
-		return 0;
+	if (!SPECTRUM_SWEEPING(sm)) {
+		return 0;	// listening: the status poll runs the receiver as on a channel
 	}
 	int32_t left = (int32_t)(sm->spec_due_ms - now_ms);
 	if (left > 0) {
@@ -10630,12 +10744,14 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_NET_USRP
 	host_audio_watch(sm, now_ms);
 #endif
-	if (SPECTRUM_HELD(sm)) {
+	if (SPECTRUM_SWEEPING(sm)) {
 		outputs(sm);
 		return;		// the sweep has the receiver (radio_sm_spectrum): no beacon, battery save, squelch or scan
 	}
 #if CONFIG_APRS
-	aprs_poll(sm, now_ms);	// before battery saving: beacons are due while the receiver sleeps too
+	if (!SPECTRUM_HELD(sm)) {
+		aprs_poll(sm, now_ms);	// before battery saving: beacons are due while the receiver sleeps too
+	}				// listening: held until the channel is back (an APRS job retunes, a beacon transmits)
 #endif
 	// The reference trim changed (RREQ_RETUNE): one tune once it has held still, so stepping it drops a reception once,
 	// not at every step. It waits for an APRS job; while transmitting or a hotspot, for the end of it
@@ -10721,6 +10837,12 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 		scan_talked(&sm->scan, now_ms);	// transmitting: the wait after it starts when it ends
 	}
 #endif
+#endif
+#if CONFIG_SPECTRUM
+	if (SPECTRUM_LISTENING(sm) && spectrum_listen_service(sm, &st, now_ms)) {
+		outputs(sm);
+		return;		// retuned in the other mode: this poll's readings belong to the last one
+	}
 #endif
 #if CONFIG_VOX
 	vox_poll(sm, now_ms);

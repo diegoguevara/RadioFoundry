@@ -54,6 +54,8 @@ void debuglink_view_spectrum(dl_text_t *t)
 	dl_text(t, "spectrum.peak_hz=%lu\nspectrum.peak_dbm=%d\nspectrum.floor_dbm=%d\n",
 		any ? (unsigned long)spectrum_bin_hz(&s.plan, peak) : 0ul, any ? spectrum_byte_to_dbm(s.bins[peak]) : 0,
 		any ? spectrum_floor_dbm(s.bins, s.plan.bins) : 0);
+	dl_text(t, "spectrum.listen_hz=%lu\nspectrum.listen_mode=%u\nspectrum.heard=%u\nspectrum.live_dbm=%d\n",
+		(unsigned long)s.listen_hz, s.listen_mode, s.heard, s.live_dbm);
 #else
 	dl_text(t, "spectrum.built=0\n");
 #endif
