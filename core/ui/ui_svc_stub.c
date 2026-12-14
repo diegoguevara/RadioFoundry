@@ -114,6 +114,19 @@ WEAK bool ui_svc_position(ui_position_t *out) { (void)out; return false; }
 #if CONFIG_GPS && CONFIG_POSITION && CONFIG_SATELLITE_TLE
 WEAK bool ui_svc_position_save_gps(void) { return false; }
 #endif
+#if CONFIG_SPECTRUM
+WEAK void ui_svc_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins)
+{
+	(void)center_hz;
+	(void)span;
+	(void)bins;
+}
+WEAK void ui_svc_spectrum_stop(void) { }
+WEAK void ui_svc_spectrum_lease(void) { }
+WEAK void ui_svc_spectrum_listen(uint32_t hz, uint8_t mode) { (void)hz; (void)mode; }
+WEAK void ui_svc_spectrum_resume(void) { }
+WEAK bool ui_svc_spectrum(radio_spectrum_view_t *out) { (void)out; return false; }
+#endif
 #if CONFIG_SATELLITE_TLE
 WEAK uint8_t ui_svc_satellite_count(void) { return 0; }
 WEAK bool ui_svc_satellite_get(uint8_t index, satellite_record_t *record)

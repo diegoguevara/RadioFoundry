@@ -28,7 +28,7 @@
 9. [DMR](09-dmr.md)：通话目标、回复、最近呼叫、联系人、时隙与色码、加密、漫游、集群系统
 10. [消息、呼叫提示与电台检查](10-messages-and-signaling.md)
 11. [紧急](11-emergency.md)
-12. [扫描与双守候](12-scan.md)
+12. [扫描、双守候与扫频](12-scan.md)：扫频视图扫过你的频率周围的一段频段
 13. [APRS](13-aprs.md)：FM 与 DMR 上的位置、信标、与电脑配合的 KISS 和 iGate
 14. [热点模式](14-hotspot.md)：MMDVMHost 与 Pi-Star、SFR、两台电台组成双工中继
 15. [USB 网络模式](15-usb-network.md)：DMR 承载 IP、状态页、rig 控制、KISS、TFTP、SNMP、控制站

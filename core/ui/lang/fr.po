@@ -1082,7 +1082,7 @@ msgctxt "APRS_LABEL_PACKETS"
 msgid "Packets"
 msgstr "Paquets"
 
-#: core/ui/ui_aprs.c
+#: core/ui/ui_aprs.c core/ui/ui_spectrum.c
 msgctxt "HINT_OK_CHOOSE_BACK"
 msgid "OK choose  Back"
 msgstr "OK choisir  Retour"
@@ -3577,6 +3577,11 @@ msgctxt "TOOLS_ROW_SHARES_RECEIVED"
 msgid "Zones/Chs Received"
 msgstr "Zones/Canaux reçus"
 
+#: core/ui/ui_menus.c core/ui/ui_spectrum.c
+msgctxt "TITLE_SPECTRUM"
+msgid "Spectrum"
+msgstr "Spectre"
+
 #: core/ui/ui_menus.c
 msgctxt "WORD_DUAL_WATCH"
 msgid "Dual watch"
@@ -5746,6 +5751,101 @@ msgstr "Ce firmware vise peut-être une autre version de cette radio"
 msgctxt "DIAG_HINT"
 msgid "* more  Back"
 msgstr "* plus  Retour"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_TOAST_CLOSED"
+msgid "Spectrum closed"
+msgstr "Spectre fermé"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_TX"
+msgid "Wait for the transmission to end"
+msgstr "Attendez la fin de l'émission"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_HOTSPOT"
+msgid "Turn off hotspot mode first"
+msgstr "Désactivez d'abord le point d'accès"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_SFR"
+msgid "Turn off the repeater role first"
+msgstr "Désactivez d'abord le rôle de relais"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_SATELLITE"
+msgid "Stop satellite tracking first"
+msgstr "Arrêtez d'abord le suivi satellite"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_BAND"
+msgid "This span doesn't fit in the band"
+msgstr "Cette plage ne tient pas dans la bande"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_MODE"
+msgid "Leave the P25 or NXDN channel first"
+msgstr "Quittez d'abord le canal P25 ou NXDN"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_BODY_STARTING"
+msgid "Starting the sweep"
+msgstr "Démarrage du spectre"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HEARD_CHECKING"
+msgid "Checking"
+msgstr "Vérification"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_TITLE_LISTEN"
+msgid "LISTEN"
+msgstr "ÉCOUTE"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_PART_PEAK"
+msgid "  peak "
+msgstr "  crête "
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_LISTEN"
+msgid "OK resume  Hold OK options"
+msgstr "OK reprendre  Main.OK opt."
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_SWEEP"
+msgid "OK listen  Hold OK options"
+msgstr "OK écouter  Main.OK opt."
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_REFUSED"
+msgid "Hold OK options  Back"
+msgstr "Main.OK options  Retour"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_VALUE_AUTO"
+msgid "Automatic"
+msgstr "Automatique"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_SPAN"
+msgid "Span"
+msgstr "Plage"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_PEAK"
+msgid "Jump to peak"
+msgstr "Aller à la crête"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_CENTER"
+msgid "Center here"
+msgstr "Centrer ici"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_MODE"
+msgid "Listen as"
+msgstr "Écouter en"
 
 #: core/ui/ui_svc_storage.c
 msgctxt "STORE_ERR_CODEPLUG_WRITE"

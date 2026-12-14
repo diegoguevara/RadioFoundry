@@ -262,6 +262,16 @@ bool ui_svc_satellite_path(satellite_path_view_t *path);
 bool ui_svc_satellite_replace(uint8_t index, const satellite_tle_lines_t *lines);
 bool ui_svc_satellite_update_busy(void);
 #endif
+#if CONFIG_SPECTRUM
+// Tools > Spectrum (docs/spec/spectrum.md): the radio task's sweep, as radio_req_spectrum_* asks for it. The radio
+// holds the receiver only while ui_svc_spectrum_lease comes; false: no sweep in this build (out is left as it was)
+void ui_svc_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins);
+void ui_svc_spectrum_stop(void);
+void ui_svc_spectrum_lease(void);
+void ui_svc_spectrum_listen(uint32_t hz, uint8_t mode);
+void ui_svc_spectrum_resume(void);
+bool ui_svc_spectrum(radio_spectrum_view_t *out);
+#endif
 // The radio's GPS for the status strip: none, or one with Settings > Location > GPS off or on, however it was set
 enum { UI_GPS_POWER_NONE, UI_GPS_POWER_OFF, UI_GPS_POWER_ON };
 uint8_t ui_svc_gps_power(void);

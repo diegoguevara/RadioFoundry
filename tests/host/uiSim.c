@@ -157,6 +157,12 @@ static const struct { const char *name, *script; } gallery[] = {
 	{ "gps_sky", "ok 6 2 2" },
 	{ "gps_signal", "ok 6 2 3" },
 	{ "gps_grid", "ok 6 2 4" },
+#if CONFIG_SPECTRUM
+	{ "spectrum", "ok 6 up ok up up" },
+	{ "spectrum_listen", "ok 6 up ok 0 ok" },
+	{ "spectrum_options", "ok 6 up ok long:ok" },
+	{ "spectrum_refused", "specrefuse:hotspot ok 6 up ok" },
+#endif
 	{ "hotspot_info", "ok 6 3" },
 	{ "diagnostics", "ok 6 7" },
 	{ "roaming", "ok 6 6 1 wait:4000" },

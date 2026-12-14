@@ -4658,6 +4658,20 @@ bool radio_dtmf_ready(void) { return sm.view.dtmf_ready; }
 radio_state_t radio_get_state(void) { return (radio_state_t)sm.view.state; }
 #if CONFIG_SPECTRUM
 void radio_get_spectrum(radio_spectrum_view_t *v) { spectrum_engine_view(v); }
+// As radio_task.c packs them (ui_svc_radio.c asks through these)
+static void spectrum_req(uint32_t op, uint32_t hz)
+{
+	radio_req_t r = { RREQ_SPECTRUM, (int32_t)op, hz };
+	radio_sm_request(&sm, &r, now);
+}
+void radio_req_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins)
+{
+	spectrum_req(SPECTRUM_OP_START | ((uint32_t)span << 8) | ((uint32_t)bins << 16), center_hz);
+}
+void radio_req_spectrum_stop(void) { spectrum_req(SPECTRUM_OP_STOP, 0); }
+void radio_req_spectrum_lease(void) { spectrum_req(SPECTRUM_OP_LEASE, 0); }
+void radio_req_spectrum_listen(uint32_t hz, uint8_t mode) { spectrum_req(SPECTRUM_OP_LISTEN | ((uint32_t)mode << 8), hz); }
+void radio_req_spectrum_resume(void) { spectrum_req(SPECTRUM_OP_RESUME, 0); }
 #endif
 input_inject_t input_inject_ptt(bool down, uint32_t max_ms) { (void)down; (void)max_ms; return INPUT_INJ_OK; }
 void radio_req_scan(uint8_t cmd) { req(RREQ_SCAN, cmd); }

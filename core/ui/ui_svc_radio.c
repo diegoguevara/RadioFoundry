@@ -562,3 +562,19 @@ void ui_svc_apply(uint8_t id, int32_t value)
 	}
 	rs_send(&was);
 }
+
+#if CONFIG_SPECTRUM
+void ui_svc_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins)
+{
+	radio_req_spectrum_start(center_hz, span, bins);
+}
+void ui_svc_spectrum_stop(void) { radio_req_spectrum_stop(); }
+void ui_svc_spectrum_lease(void) { radio_req_spectrum_lease(); }
+void ui_svc_spectrum_listen(uint32_t hz, uint8_t mode) { radio_req_spectrum_listen(hz, mode); }
+void ui_svc_spectrum_resume(void) { radio_req_spectrum_resume(); }
+bool ui_svc_spectrum(radio_spectrum_view_t *out)
+{
+	radio_get_spectrum(out);
+	return true;
+}
+#endif

@@ -9,7 +9,8 @@ time, and the graph shows the levels. Receive only: nothing in it transmits. Whi
 
 Code: `core/radio/spectrum_plan.c` (which frequencies a sweep measures, the level byte), `core/radio/radio_spectrum.c`
 (the sweep's state and bins), `core/radio/radio_sm.c` (start, stop, stepping), the board's sweep hooks
-(`hal_radio_t.sweep_*`, section 3). Switch: `CONFIG_SPECTRUM` ([build-config.md](../build-config.md)).
+(`hal_radio_t.sweep_*`, section 3), `core/ui/ui_spectrum.c` (the screen, section 7). Switch: `CONFIG_SPECTRUM`
+([build-config.md](../build-config.md)).
 
 ## 1. The plan
 
@@ -194,3 +195,49 @@ Requests that would retune, scan, change the listened channel or transmit are re
 `RQ_RETUNES` or `RQ_SELECTED`, and `RQ_NOT_SPECTRUM` (monitor, privacy, the hotspot's, scan, dual watch, tone burst,
 DTMF, the satellite arm, trunking, the air bench). Volume, beeps, settings, focus, reload and power off still work.
 Settings a host changes while open are live only until the return, which puts back the stored ones.
+
+## 7. The screen
+
+Tools > Spectrum, tool 11: past the digits, so Up from the first row of Tools reaches it. It opens centered on the
+receive frequency (`view.ch.rx_hz`) with the 1 MHz span each side. The screen asks through `ui_svc_spectrum_*`; the
+radio task does the rest.
+
+| Line | Sweeping | Listening |
+|---|---|---|
+| Top | the whole width of the span, then `peak` and the strongest bin's level | the span, `LISTEN` and the live level |
+| Graph | one bar a bin, bins = the screen's width in pixels up to 160 (wider screens: whole pixels a bin) | the last sweep, dimmed |
+| Cursor | a dotted line at a bin | the same |
+| Bottom | the cursor bin's frequency and level | the listened frequency, then `Checking`, `FM`, or `DMR` with the color code, timeslot, talkgroup or ID and the caller as the digital monitor hears them |
+
+Scale: the noise floor (`spectrum_floor_dbm`) at the bottom, the floor + 60 dB at the top. A bin not measured yet has
+no bar. The spans show their whole width (`2 MHz` for 1 MHz each side): the font has no plus-minus sign.
+
+| Key | Does |
+|---|---|
+| Up / Right, the knob clockwise | the cursor one bin up in frequency; held, four bins a step |
+| Down / Left | one bin down; held, four |
+| OK | sweeping: listen at the cursor. Listening: resume |
+| Long OK | the options: Span, Jump to peak, Center here, Listen as (Automatic, FM, DMR; not without `CONFIG_DMR`) |
+| Back | listening: resume. Otherwise: leave, the radio back on its channel |
+| 1-6 (a keypad) | the spans, narrowest first |
+| 0 (a keypad) | the cursor to the strongest bin |
+
+A span or center change starts a new plan around the center, the cursor in the middle. One the band refuses
+(`SPECTRUM_REFUSE_BAND`, the radio's old plan going on) puts back the span, center and cursor in use, with the
+refusal's toast. An open spectrum, sweeping or listening, counts as use for auto power off. A mode chosen while listening
+retunes the same frequency in it.
+
+### Lease and leaving
+
+| Event | Screen |
+|---|---|
+| In the stack (shown, its options shown, or under another screen) | renews the lease every 250 ms, well inside `SPECTRUM_LEASE_MS` |
+| Left (Back, Home, any pop) | the leave hook asks for the stop at once |
+| Another screen on top (quick settings, volume) | the sweep or listen goes on; requests that would retune are refused there (section 6) |
+| The radio ends a spectrum it ran while another screen covered it (an emergency) | on top again, a new sweep starts with the same center, span and cursor |
+| The radio ends a spectrum it ran while shown | the screen and its options close, with the toast `Spectrum closed` |
+| No sweep yet, or refused `BUSY` | asks again every 500 ms |
+| Refused for another reason | shows why (turn off hotspot mode, stop satellite tracking, a narrower span...); the options stay open to it |
+
+PTT on the screen is the radio's own deny (section 6): the banner shows over the graph.
+
