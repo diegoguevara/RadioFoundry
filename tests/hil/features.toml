@@ -353,7 +353,6 @@ source = ["core/position/nmea_sky.c", "core/ui/ui_gps.c"]
 switch = "SPECTRUM"
 spec = "docs/spec/spectrum.md"
 source = ["core/radio/spectrum_plan.c", "hal/hal_radio.h"]
-planned_tests = ["tests/hil/test_spectrum.py::test_sweep_finds_carrier"]
 
 # ── Host link and USB ──
 
