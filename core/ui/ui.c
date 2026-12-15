@@ -171,6 +171,11 @@ static void ui_task(void *arg)
 		ui_layout_init();
 		char line1[17], line2[17];
 		ui_svc_boot_text(line1, line2);
+#if __has_include("../../config/splash/splash_image_data.h")
+		// The owner's boot image (core/ui/splash_image.h) carries the callsign and DMR ID, and the codeplug's two
+		// lines would cover its lower part: it shows alone, with the board and version below
+		line1[0] = line2[0] = '\0';
+#endif
 		// the release name when this is one (v26.11), else the commit
 		gfx_frame_begin();
 		ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, line1, line2);

@@ -3,8 +3,8 @@
 
 # Boot screen image
 
-A PNG of your own in place of the drawn RadioFoundry mark and name on the boot screen. The two boot text lines from
-the codeplug and the board and version line stay below it.
+A PNG of your own in place of the drawn RadioFoundry mark and name on the boot screen. The board and version line
+stays below it; the codeplug's two boot text lines are left out (see below).
 
 | File | What it is |
 |---|---|
@@ -21,8 +21,11 @@ python3 tools/splash_image.py --max 160x114 --colors 13 --keep "#F07808,#FCD700,
 ```
 
 `--max 160x114` leaves the bottom rows to the board and version line. `--keep` holds the orange of the bolts and the
-flag's yellow, blue and red, which the reduction to 13 colors would otherwise turn gray. With boot text lines set in
-the codeplug, they go over the badge's lower part; leave them empty, since the badge has the callsign and DMR ID.
+flag's yellow, blue and red, which the reduction to 13 colors would otherwise turn gray.
+
+With an image, the boot screen leaves out the codeplug's two boot text lines (Boot 1 and Boot 2): the badge has the
+callsign and DMR ID, and the lines would cover its lower part. `core/ui/ui.c` blanks them only at startup, so the USB
+loader's banner and the backlight test, which draw the same screen with lines of their own, still show those lines.
 
 ## Change the image
 
