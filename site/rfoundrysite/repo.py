@@ -183,32 +183,47 @@ def variants():
 	out = [{"id": "full", "title": "Full", "summary": "Every feature the radio supports.",
 		"off": []}]
 	for p in sorted(glob.glob(path("config", "variants", "*.mk"))):
-		v = {"id": os.path.basename(p)[:-3], "title": "", "summary": "", "off": []}
-		reason = []
-		with open(p, encoding="utf-8") as f:
-			for line in f:
-				line = line.rstrip("\n")
-				m = re.match(r"^## (title|summary): (.*)", line)
-				if m:
-					key = m.group(1)
-					v[key] = (v[key] + " " + m.group(2)).strip()
-					continue
-				if line.startswith("##") or line.startswith("# SPDX") or line.startswith("# Copyright"):
-					reason = []
-					continue
-				if line.startswith("#"):
-					reason.append(line[1:].strip())
-					continue
-				fm = re.match(r"^CONFIG_(\w+)\s*\?=\s*n\s*$", line)
-				if fm:
-					v["off"].append({"name": fm.group(1), "why": " ".join(reason)})
-				elif line.strip():
-					raise SourceError("%s: a variant only turns switches off (CONFIG_X ?= n): %r" % (p, line))
-				reason = []
-		if not v["title"]:
-			raise SourceError("%s: no '## title:' line" % p)
-		out.append(v)
+		out.append(_variant(p))
 	return out
+
+
+def _variant(p, seen=()):
+	"""One variant file. `include config/variants/<id>.mk` takes that variant's switches first, as make does, so a
+	variant can build on another; the including file's title and summary are its own"""
+	v = {"id": os.path.basename(p)[:-3], "title": "", "summary": "", "off": []}
+	reason = []
+	with open(p, encoding="utf-8") as f:
+		for line in f:
+			line = line.rstrip("\n")
+			im = re.match(r"^include\s+config/variants/(\w+)\.mk\s*$", line)
+			if im:
+				inc = path("config", "variants", im.group(1) + ".mk")
+				if inc in seen or inc == p or not os.path.exists(inc):
+					raise SourceError("%s: can't include %s" % (p, inc))
+				names = {o["name"] for o in v["off"]}
+				v["off"] += [o for o in _variant(inc, seen + (p,))["off"] if o["name"] not in names]
+				reason = []
+				continue
+			m = re.match(r"^## (title|summary): (.*)", line)
+			if m:
+				key = m.group(1)
+				v[key] = (v[key] + " " + m.group(2)).strip()
+				continue
+			if line.startswith("##") or line.startswith("# SPDX") or line.startswith("# Copyright"):
+				reason = []
+				continue
+			if line.startswith("#"):
+				reason.append(line[1:].strip())
+				continue
+			fm = re.match(r"^CONFIG_(\w+)\s*\?=\s*n\s*$", line)
+			if fm:
+				v["off"].append({"name": fm.group(1), "why": " ".join(reason)})
+			elif line.strip():
+				raise SourceError("%s: a variant only turns switches off (CONFIG_X ?= n): %r" % (p, line))
+			reason = []
+	if not v["title"]:
+		raise SourceError("%s: no '## title:' line" % p)
+	return v
 
 
 # ---------------------------------------------------------------------------------------------------------------
