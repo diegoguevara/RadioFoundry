@@ -198,7 +198,7 @@ Settings a host changes while open are live only until the return, which puts ba
 
 ## 7. The screen
 
-Tools > Spectrum, tool 11: past the digits, so Up from the first row of Tools reaches it. It opens centered on the
+Tools > Spectrum, tool 12: past the digits, so Up from the first row of Tools reaches it. It opens centered on the
 receive frequency (`view.ch.rx_hz`) with the 1 MHz span each side. The screen asks through `ui_svc_spectrum_*`; the
 radio task does the rest.
 
