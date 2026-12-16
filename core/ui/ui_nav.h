@@ -50,6 +50,10 @@ typedef enum {
 #if CONFIG_BACKLIGHT_TEST
 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
 #endif
+#if CONFIG_SPECTRUM
+	SCR_SPECTRUM,			// Tools > Spectrum: the receiver swept around the receive frequency
+	SCR_SPECTRUM_OPT,		// its options (arg: the list, ui_spectrum.c)
+#endif
 	SCR_COUNT
 } ui_scr_t;
 
@@ -77,6 +81,10 @@ typedef struct {
 	char name[CODEPLUG_NAME_LEN + 1];
 } ui_target_t;
 
+#if CONFIG_SPECTRUM
+void ui_spectrum_tick(void);	// each UI pass: the lease while the spectrum is in the stack (ui_spectrum.c)
+bool ui_spectrum_active(void);	// the spectrum sweeps or listens for its screen: the radio is in use
+#endif
 #if CONFIG_SATELLITE_TLE
 void ui_menus_satellite_text(char *target, uint8_t line, void (*done)(void));
 void ui_satellite_passes_tick(void);
@@ -118,7 +126,7 @@ typedef struct {
 	bool (*key)(const input_event_t *ev);		// screen keys before the list's own (true: used)
 	void (*draw)(void);				// own drawing instead of the list
 	void (*enter)(void);				// on push
-#if CONFIG_BACKLIGHT_TEST || CONFIG_SATELLITE_TLE
+#if CONFIG_BACKLIGHT_TEST || CONFIG_SATELLITE_TLE || CONFIG_SPECTRUM
 	void (*leave)(void);				// on leaving the stack (BACK, Home, replaced)
 #endif
 	const ui_filter_def_t *filter;			// SF_FILTER: the rows before filtering (NULL: not a filtered list)
@@ -143,6 +151,7 @@ extern channel_t ui_tmp_ch;
 
 const radio_view_t *ui_view(void);
 ui_frame_t *ui_frame(void);
+bool ui_in_stack(uint8_t scr);	// scr is on screen or under the one shown
 uint8_t ui_depth(void);
 void ui_push(uint8_t scr, uint16_t arg);
 void ui_pop(void);

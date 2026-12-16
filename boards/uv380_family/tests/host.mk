@@ -21,8 +21,14 @@ TESTS   += backlightTest
 backlightTest: $(HERE)backlightTest.c $(HERE)../backlight_uvf.h $(ROOT)/tests/host/fuzz.h
 	$(CC) $(CFLAGS) -I$(dir $<).. -I$(ROOT)/tests/host -Wshadow -o $@ $(filter %.c,$^)
 
-run-boards:: calibrationTest calibrationTestMduv380 uvfPowerTest backlightTest
+# The receiver's level scale, shared by the status poll and the spectrum sweep
+TESTS   += rssiTest
+rssiTest: $(HERE)rssiTest.c $(HERE)../uvf_rssi.h
+	$(CC) $(CFLAGS) -I$(dir $<).. -Wshadow -o $@ $(filter %.c,$^)
+
+run-boards:: calibrationTest calibrationTestMduv380 uvfPowerTest backlightTest rssiTest
 	./calibrationTest
 	./calibrationTestMduv380
 	./uvfPowerTest
 	./backlightTest
+	./rssiTest

@@ -33,7 +33,7 @@ The chapters below name the command line tools as alternatives.
 9. [DMR](09-dmr.md): talk targets, replying, Recent, contacts, timeslot and color code, privacy, roaming, trunked systems
 10. [Messages, call alert and radio check](10-messages-and-signaling.md)
 11. [Emergency](11-emergency.md)
-12. [Scan and dual watch](12-scan.md)
+12. [Scan, dual watch and spectrum](12-scan.md): the spectrum view sweeps a band around your frequency
 13. [APRS](13-aprs.md): positions on FM and over DMR, beacons, KISS and iGate with a computer
 14. [Hotspot mode](14-hotspot.md): MMDVMHost and Pi-Star, SFR, two radios as a duplex repeater
 15. [USB network mode](15-usb-network.md): IP over DMR, the status page, rig control, KISS, TFTP, SNMP, control station

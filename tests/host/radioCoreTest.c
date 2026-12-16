@@ -11,6 +11,7 @@
 #undef board
 extern board_t board;	// what the core's inline helpers read (ref_trim.h): the writable one, defined below
 #include "radio/radio_sm.h"
+#include "radio/radio_spectrum.h"
 #include "codeplug/codeplug_modes.h"
 #if CONFIG_APRS
 #include "aprs/aprs_beacon.h"	// APRS_WHY_*
@@ -4761,6 +4762,23 @@ void radio_req_tone_burst(bool on, uint32_t max_ms) { (void)on; (void)max_ms; }
 void radio_req_dtmf(char digit, bool down) { req(RREQ_DTMF, (uint8_t)digit | (down ? 0x100 : 0)); }
 bool radio_dtmf_ready(void) { return sm.view.dtmf_ready; }
 radio_state_t radio_get_state(void) { return (radio_state_t)sm.view.state; }
+#if CONFIG_SPECTRUM
+void radio_get_spectrum(radio_spectrum_view_t *v) { spectrum_engine_view(v); }
+// As radio_task.c packs them (ui_svc_radio.c asks through these)
+static void spectrum_req(uint32_t op, uint32_t hz)
+{
+	radio_req_t r = { RREQ_SPECTRUM, (int32_t)op, hz };
+	radio_sm_request(&sm, &r, now);
+}
+void radio_req_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins)
+{
+	spectrum_req(SPECTRUM_OP_START | ((uint32_t)span << 8) | ((uint32_t)bins << 16), center_hz);
+}
+void radio_req_spectrum_stop(void) { spectrum_req(SPECTRUM_OP_STOP, 0); }
+void radio_req_spectrum_lease(void) { spectrum_req(SPECTRUM_OP_LEASE, 0); }
+void radio_req_spectrum_listen(uint32_t hz, uint8_t mode) { spectrum_req(SPECTRUM_OP_LISTEN | ((uint32_t)mode << 8), hz); }
+void radio_req_spectrum_resume(void) { spectrum_req(SPECTRUM_OP_RESUME, 0); }
+#endif
 input_inject_t input_inject_ptt(bool down, uint32_t max_ms) { (void)down; (void)max_ms; return INPUT_INJ_OK; }
 void radio_req_scan(uint8_t cmd) { req(RREQ_SCAN, cmd); }
 void radio_req_vfo_step_size(uint32_t hz) { req(RREQ_VFO_STEP_SIZE, (int32_t)hz); }
@@ -6800,6 +6818,37 @@ static void test_vfo_dmr_data(void)
 	settings_defaults(settings_begin());
 	settings_end(now);
 	setup_codeplug();
+}
+#endif
+
+#if CONFIG_SPECTRUM
+// Listening to DMR in the spectrum: a call alert to us is heard, and no acknowledgment goes out (nothing transmits)
+static void test_spectrum_no_replies(void)
+{
+	dmr_start(true);
+	uint32_t hz = sm.view.ch.rx_hz;
+	radio_req_t r = { RREQ_SPECTRUM, (int32_t)(SPECTRUM_OP_START | ((uint32_t)SPECTRUM_SPAN_1M << 8) | (160u << 16)), hz };
+	radio_sm_request(&sm, &r, now);
+	run(200);
+	r.arg = (int32_t)(SPECTRUM_OP_LISTEN | ((uint32_t)SPECTRUM_LISTEN_DMR << 8));
+	radio_sm_request(&sm, &r, now);
+	run(200);
+	CHECK(sm.view.spectrum_listen && sm.view.ch.mode == RADIO_MODE_DMR && sm.dmr_running);
+	unsigned n0 = sim.air_count;
+	int tx0 = hw.tx_calls;
+	csbk_rx(DMR_CSBKO_CALL_ALERT, 9996543, 9999876, sm.view.ch.color_code);
+	run(50);
+	CHECK(sm.view.state == RS_RX);		// heard
+	for (int i = 0; i < 5; i++) {
+		r.arg = SPECTRUM_OP_LEASE;
+		radio_sm_request(&sm, &r, now);
+		run(200);
+	}
+	CHECK(sim.air_count == n0 && hw.tx_calls == tx0);
+	r.arg = SPECTRUM_OP_STOP;
+	radio_sm_request(&sm, &r, now);
+	run(200);
+	CHECK(!sm.view.spectrum_listen && sm.view.ch.rx_hz == hz && hw.tx_calls == tx0);
 }
 #endif
 
@@ -14162,7 +14211,7 @@ static void test_t3_stun(void)
 }
 #endif
 
-#if CONFIG_RADIO_DETOUR
+#if CONFIG_RADIO_DETOUR && CONFIG_P25 && CONFIG_NXDN	// the build that runs the detour test (Makefile: radioCoreTestP25Nxdn)
 static void detour_req(uint8_t op, uint32_t backstop_ms)
 {
 	radio_req_t r = { RREQ_DETOUR, op, backstop_ms };
@@ -14529,6 +14578,9 @@ int main(void)
 #if CONFIG_NXDN
 	test_nxdn();
 #endif
+#if CONFIG_SPECTRUM
+	test_spectrum_no_replies();
+#endif
 #if CONFIG_YSF
 	test_ysf_wx();
 	test_ysf_no_callsign();
@@ -14550,7 +14602,7 @@ int main(void)
 #endif
 	test_dmr_data_glue();	// (last: the data service's state carries over)
 	test_factory_reset();
-#if CONFIG_RADIO_DETOUR
+#if CONFIG_RADIO_DETOUR && CONFIG_P25 && CONFIG_NXDN	// the build that runs the detour test (Makefile: radioCoreTestP25Nxdn)
 	test_detour();
 #endif
 	test_volume_step_of();

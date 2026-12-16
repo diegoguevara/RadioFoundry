@@ -1099,7 +1099,7 @@ msgctxt "APRS_LABEL_PACKETS"
 msgid "Packets"
 msgstr "数据包"
 
-#: core/ui/ui_aprs.c
+#: core/ui/ui_aprs.c core/ui/ui_spectrum.c
 msgctxt "HINT_OK_CHOOSE_BACK"
 msgid "OK choose  Back"
 msgstr "OK 选  返回"
@@ -3634,6 +3634,11 @@ msgctxt "WX_TITLE"
 msgid "Rooms"
 msgstr "房间"
 
+#: core/ui/ui_menus.c core/ui/ui_spectrum.c
+msgctxt "TITLE_SPECTRUM"
+msgid "Spectrum"
+msgstr "扫频"
+
 #: core/ui/ui_menus.c
 msgctxt "WORD_DUAL_WATCH"
 msgid "Dual watch"
@@ -5190,6 +5195,11 @@ msgid "Encrypted channels can't send text"
 msgstr "加密信道无法发送消息"
 
 #: core/ui/ui_screens.c
+msgctxt "DENY_WHY_SPECTRUM"
+msgid "Spectrum open: PTT off"
+msgstr "扫频已打开：PTT 关闭"
+
+#: core/ui/ui_screens.c
 msgctxt "DENY_WHY_P25T_NO_CC"
 msgid "No control channel"
 msgstr "未找到网络"
@@ -5318,6 +5328,11 @@ msgstr "在电脑上结束测试台"
 msgctxt "DENY_FIX_REPORT_BASEBAND"
 msgid "Report the baseband version"
 msgstr "请报告基带版本"
+
+#: core/ui/ui_screens.c
+msgctxt "DENY_FIX_LEAVE_SPECTRUM"
+msgid "Leave Spectrum first"
+msgstr "请先退出扫频"
 
 #: core/ui/ui_screens.c
 msgctxt "DENY_FIX_CHECK_SYSTEM"
@@ -5958,6 +5973,101 @@ msgstr "此固件可能用于本电台的其他版本"
 msgctxt "DIAG_HINT"
 msgid "* more  Back"
 msgstr "* 更多  返回"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_TOAST_CLOSED"
+msgid "Spectrum closed"
+msgstr "扫频已关闭"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_TX"
+msgid "Wait for the transmission to end"
+msgstr "请等待发射结束"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_HOTSPOT"
+msgid "Turn off hotspot mode first"
+msgstr "请先关闭热点模式"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_SFR"
+msgid "Turn off the repeater role first"
+msgstr "请先关闭中继功能"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_SATELLITE"
+msgid "Stop satellite tracking first"
+msgstr "请先停止卫星跟踪"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_BAND"
+msgid "This span doesn't fit in the band"
+msgstr "此范围超出频段"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_MODE"
+msgid "Leave the P25 or NXDN channel first"
+msgstr "请先退出 P25 或 NXDN 信道"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_BODY_STARTING"
+msgid "Starting the sweep"
+msgstr "正在启动扫频"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HEARD_CHECKING"
+msgid "Checking"
+msgstr "检测中"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_TITLE_LISTEN"
+msgid "LISTEN"
+msgstr "监听"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_PART_PEAK"
+msgid "  peak "
+msgstr "  峰值 "
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_LISTEN"
+msgid "OK resume  Hold OK options"
+msgstr "OK 继续 长按OK 选项"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_SWEEP"
+msgid "OK listen  Hold OK options"
+msgstr "OK 监听 长按OK 选项"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_REFUSED"
+msgid "Hold OK options  Back"
+msgstr "长按OK 选项  返回"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_VALUE_AUTO"
+msgid "Automatic"
+msgstr "自动"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_SPAN"
+msgid "Span"
+msgstr "范围"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_PEAK"
+msgid "Jump to peak"
+msgstr "跳到峰值"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_CENTER"
+msgid "Center here"
+msgstr "此处置中"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_MODE"
+msgid "Listen as"
+msgstr "监听方式"
 
 #: core/ui/ui_svc_storage.c
 msgctxt "STORE_ERR_CODEPLUG_WRITE"

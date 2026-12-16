@@ -363,6 +363,11 @@ hardware = "a GPS receiver"
 spec = "docs/spec/position.md"
 source = ["core/position/nmea_sky.c", "core/ui/ui_gps.c"]
 
+[feature.spectrum]
+switch = "SPECTRUM"
+spec = "docs/spec/spectrum.md"
+source = ["core/radio/spectrum_plan.c", "hal/hal_radio.h"]
+
 # ── Host link and USB ──
 
 [feature.usb]

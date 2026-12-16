@@ -1109,6 +1109,10 @@ uint16_t codeplug_zone_add_index(void) { return codeplug_zone_count(); }
 // The sim keeps no settings record: nothing to note for a power cut (zone_settle.c, zoneEditTest covers it)
 void zone_settle_begin(bool deleted, uint16_t index) { (void)deleted; (void)index; }
 void zone_edit_settle(void) {}
+#if CONFIG_RADIO_DETOUR
+// No detour in the sim (the spectrum's or the debug link's): the settings are never held from the zone editor
+bool settings_held(void) { return false; }
+#endif
 
 // A new zone (index = the count) goes last: the sim has no slots to reuse
 bool codeplug_set_zone(uint16_t index, const zone_t *z)
@@ -1409,6 +1413,114 @@ static void changed(void)
 	view.vfo_step_auto = sim_step == 0;
 	serial++;
 }
+
+#if CONFIG_SPECTRUM
+// Tools > Spectrum: the radio's sweep, done at once. A start plans it as the radio does (one wide band here) and fills
+// every bin: a noise floor, a strong signal three quarters along and a weak one a quarter along. Without a lease for
+// as long as the radio waits (SPECTRUM_LEASE_MS), the radio takes its channel back
+#define SIM_SPECTRUM_LEASE_MS	1000u
+static struct {
+	radio_spectrum_view_t v;
+	uint32_t center_hz;
+	uint32_t lease_ms;
+	uint8_t refuse;		// spectrum_refuse_t the starts get (specrefuse)
+	uint8_t peak;		// the strong signal's bin
+} spec_sim;
+
+static bool spec_sim_on(void)
+{
+	return spec_sim.v.state == SPECTRUM_SWEEP || spec_sim.v.state == SPECTRUM_LISTEN;
+}
+
+static void spec_sim_fill(void)
+{
+	uint8_t n = spec_sim.v.plan.bins;
+	spec_sim.peak = (uint8_t)(n * 3u / 4u);
+	for (uint8_t i = 0; i < n; i++) {
+		int16_t dbm = (int16_t)(-118 + (int16_t)((i * 37u) % 5u));
+		if (i == spec_sim.peak)
+			dbm = -62;
+		else if (i + 1u == spec_sim.peak || i == spec_sim.peak + 1u)
+			dbm = -84;
+		else if (i == n / 4u)
+			dbm = -97;
+		spec_sim.v.bins[i] = spectrum_dbm_to_byte(dbm);
+	}
+	spec_sim.v.sweeps++;
+}
+
+void ui_svc_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins)
+{
+	spec_sim.lease_ms = now_ms;
+	if (spec_sim_on() && spec_sim.refuse == SPECTRUM_REFUSE_BAND) {	// the old plan goes on, as the radio's does
+		spec_sim.v.state = SPECTRUM_SWEEP;
+		spec_sim.v.refused = SPECTRUM_REFUSE_BAND;
+		return;
+	}
+	if (!spec_sim_on() && spec_sim.refuse != SPECTRUM_REFUSE_NONE) {
+		spec_sim.v.state = SPECTRUM_REFUSED;
+		spec_sim.v.refused = spec_sim.refuse;
+		return;
+	}
+	if (!spectrum_plan_make(&spec_sim.v.plan, center_hz, (spectrum_span_t)span, bins, 100000000u, 1000000000u)) {
+		spec_sim.v.state = SPECTRUM_REFUSED;
+		spec_sim.v.refused = SPECTRUM_REFUSE_BAND;
+		return;
+	}
+	spec_sim.center_hz = center_hz;
+	spec_sim.v.state = SPECTRUM_SWEEP;
+	spec_sim.v.refused = SPECTRUM_REFUSE_NONE;
+	spec_sim.v.heard = SPECTRUM_HEARD_NONE;
+	spec_sim.v.live_dbm = 0;
+	spec_sim_fill();
+}
+
+void ui_svc_spectrum_stop(void)
+{
+	spec_sim.v.state = SPECTRUM_OFF;
+	spec_sim.v.refused = SPECTRUM_REFUSE_NONE;
+}
+
+void ui_svc_spectrum_lease(void)
+{
+	if (spec_sim_on())
+		spec_sim.lease_ms = now_ms;
+}
+
+void ui_svc_spectrum_listen(uint32_t hz, uint8_t mode)
+{
+	if (!spec_sim_on())
+		return;
+	spec_sim.v.state = SPECTRUM_LISTEN;
+	spec_sim.v.listen_hz = hz;
+	spec_sim.v.listen_mode = mode;
+	spec_sim.v.heard = mode == SPECTRUM_LISTEN_FM ? SPECTRUM_HEARD_FM : mode == SPECTRUM_LISTEN_DMR ?
+			   SPECTRUM_HEARD_DMR : SPECTRUM_HEARD_CHECKING;
+	spec_sim.v.live_dbm = -71;
+}
+
+void ui_svc_spectrum_resume(void)
+{
+	if (spec_sim.v.state != SPECTRUM_LISTEN)
+		return;
+	spec_sim.v.state = SPECTRUM_SWEEP;
+	spec_sim.v.heard = SPECTRUM_HEARD_NONE;
+	spec_sim.v.live_dbm = 0;
+}
+
+bool ui_svc_spectrum(radio_spectrum_view_t *out)
+{
+	*out = spec_sim.v;
+	return true;
+}
+
+// Each tick: the lease lapses as the radio's does
+static void spec_sim_step(void)
+{
+	if (spec_sim_on() && now_ms - spec_sim.lease_ms > SIM_SPECTRUM_LEASE_MS)
+		ui_svc_spectrum_stop();
+}
+#endif
 
 static void default_target(void)
 {
@@ -2717,6 +2829,9 @@ void sim_set_tick_hook(void (*hook)(uint32_t now_ms)) { tick_hook = hook; }
 static void step(void)
 {
 	now_ms += TICK_MS;
+#if CONFIG_SPECTRUM
+	spec_sim_step();
+#endif
 	if (view.state == RS_TX)
 		view.tx_elapsed_ms += TICK_MS;
 	if (ptt_up_at && now_ms >= ptt_up_at) {
@@ -2980,6 +3095,9 @@ void sim_reset(const sim_geom_t *g, sim_map_t map)
 #endif
 	memset(&crash_sim, 0, sizeof crash_sim);
 	memset(&zs_sim, 0, sizeof zs_sim);
+#if CONFIG_SPECTRUM
+	memset(&spec_sim, 0, sizeof spec_sim);
+#endif
 	ptt_blocked = false;
 	ui_app_init();
 	presses = 0;
@@ -3244,6 +3362,19 @@ static bool check(const char *kv, char *err, size_t len)
 	else if (strcmp(key, "volbar_b") == 0) snprintf(got, sizeof got, "%d", s.volbar_b);	// side B's, stacked; -1 = one bar
 	else if (strcmp(key, "volbar_side") == 0) snprintf(got, sizeof got, "%s", s.volbar_side ? "b" : "a");	// the side marked
 	else if (strcmp(key, "pttblock") == 0) snprintf(got, sizeof got, "%u", ptt_blocked);
+#if CONFIG_SPECTRUM
+	else if (strcmp(key, "spectrum") == 0) {	// what the radio's sweep is doing
+		static const char *const names[] = { "off", "sweep", "listen", "refused" };
+		snprintf(got, sizeof got, "%s", spec_sim.v.state < 4 ? names[spec_sim.v.state] : "?");
+	}
+	else if (strcmp(key, "spec_span") == 0) snprintf(got, sizeof got, "%u", spec_sim.v.plan.span);
+	else if (strcmp(key, "spec_mode") == 0) snprintf(got, sizeof got, "%u", spec_sim.v.listen_mode);
+	else if (strcmp(key, "spec_at_peak") == 0)	// listening at the strong signal's bin
+		snprintf(got, sizeof got, "%u", spec_sim.v.state == SPECTRUM_LISTEN &&
+			 spec_sim.v.listen_hz == spectrum_bin_hz(&spec_sim.v.plan, spec_sim.peak));
+	else if (strcmp(key, "spec_centered") == 0)	// swept around a frequency above the channel's
+		snprintf(got, sizeof got, "%u", spec_sim.center_hz > view.ch.rx_hz);
+#endif
 	else if (strcmp(key, "poweroff") == 0) snprintf(got, sizeof got, "%u", ui_app_power_off_due());
 	else if (strcmp(key, "wake") == 0) snprintf(got, sizeof got, "%u", ui_app_take_wake());	// the backlight asked for
 	else if (strncmp(key, "set", 3) == 0 && key[3] >= '0' && key[3] <= '9')	// set<N>: ui_setting_t N's value
@@ -3392,6 +3523,23 @@ static bool run_token(char *t, char *err, size_t len)
 		advance(200);
 		return true;
 	}
+#if CONFIG_SPECTRUM
+	if (strcmp(t, "specrefuse") == 0 && arg != NULL) {	// the radio refuses the spectrum's starts, and why
+		static const char *const why[] = { "none", "tx", "hotspot", "sfr", "satellite", "band", "busy", "mode" };
+		for (uint8_t i = 0; i < sizeof why / sizeof why[0]; i++) {
+			if (strcmp(arg, why[i]) == 0) {
+				spec_sim.refuse = i;
+				return true;
+			}
+		}
+		snprintf(err, len, "specrefuse: unknown reason %s", arg);
+		return false;
+	}
+	if (strcmp(t, "specend") == 0) {	// the radio ends the spectrum by itself (an emergency)
+		ui_svc_spectrum_stop();
+		return true;
+	}
+#endif
 	if (strcmp(t, "pttlocked") == 0 && arg != NULL) {	// Settings > Key lock > PTT when locked
 		bool on = strcmp(arg, "on") == 0;
 		if (!on && strcmp(arg, "off") != 0) {

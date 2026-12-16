@@ -2119,6 +2119,13 @@ void dmrDataServiceTick(uint32_t nowMs, const dmrDataChannel_t *ch)
 	}
 	if (ch != NULL)
 	{
+		if (ch->channelKey != channel.channelKey)
+		{
+			// An answer is for a station heard on the last channel: one held there (no TX on it) never goes out on
+			// another, where it would reach nobody who asked
+			csbkAnswerPending = false;
+			replyReadIdx = replyWriteIdx;
+		}
 		channel = *ch;
 	}
 	dmrDataSetPrivacy(&channel.privacy);

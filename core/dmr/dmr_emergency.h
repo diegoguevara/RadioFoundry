@@ -110,6 +110,8 @@ void dmr_emergency_set_lock(void (*lock)(void), void (*unlock)(void));
 void dmr_emergency_tick(uint32_t now_ms, const dmr_emergency_channel_t *ch);
 // In emergency (alarm, hot mic or active): calls carry the emergency service option and go to the target below
 bool dmr_emergency_in_progress(void);
+// The emergency key was pressed and the next tick starts it: the radio core frees the transmitter first
+bool dmr_emergency_start_pending(void);
 // The emergency target in effect (the setting, else the channel's talk target as given at the tick)
 void dmr_emergency_target(uint32_t *id, bool *private_call);
 // Bumped when in_progress or the target changes: the radio core reconfigures the call stack

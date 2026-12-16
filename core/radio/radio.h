@@ -61,7 +61,8 @@ typedef enum {
 // channel gave no voice channel (RADIO_TRUNK_WHY_* in radio_p25_view_t.twhy or radio_t3_brief_t.why says why). AIR_NO_TX: the board's air interface receives this
 // mode's profile but can't transmit it (NXDN at a rate the provider only receives). Data only (radio_view_t data_deny,
 // packet_deny), never PTT: NOT_DMR the channel isn't DMR, DATA_ENCRYPTED the channel's encryption has no form for
-// packet data (text, positions), so none is sent; signaling still goes
+// packet data (text, positions), so none is sent; signaling still goes. SPECTRUM: the spectrum has the receiver
+// (CONFIG_SPECTRUM, docs/spec/spectrum.md): nothing transmits until it ends
 typedef enum {
 	TXDENY_NONE, TXDENY_RX_ONLY, TXDENY_BAND, TXDENY_TIMEOUT, TXDENY_NO_FREQ, TXDENY_MODE,
 	TXDENY_NO_CODEC, TXDENY_NO_DMR, TXDENY_BUSY, TXDENY_NO_REPEATER, TXDENY_REJECTED, TXDENY_HOTSPOT, TXDENY_NO_ID,
@@ -75,6 +76,7 @@ typedef enum {
 	TXDENY_NO_PA_CAL,	// the board refused and has no drive for this power level here (hal_radio_t.tx_drive_level 0)
 	TXDENY_UNLOCKED,	// the synthesizer has no lock on this channel (radio_view_t.rx_unlocked): it would key off frequency
 	TXDENY_NO_CALLSIGN,	// YSF: no callsign set (Settings > My radio > YSF callsign)
+	TXDENY_SPECTRUM,	// the spectrum screen is open: it holds the receiver, so PTT is off until it closes
 } tx_deny_t;
 
 // Busy channel lockout (FM): CARRIER refuses PTT while anything is heard on the channel; WRONG_TONE only while a
@@ -518,6 +520,10 @@ typedef struct {
 				// mode instead); 0 none. Set at power-up only
 	codeplug_source_t source;
 	bool hotspot;		// the radio is an MMDVM hotspot: the host link drives the modem, channel keys are off
+#if CONFIG_SPECTRUM
+	bool spectrum_listen;	// ch is the spectrum's listened frequency, a temporary channel: zone_pos and channel_number
+				// are still the home channel's, which comes back when the spectrum ends
+#endif
 	uint8_t hs_power;	// the board power level the hotspot keys, while hotspot
 	// Scan (CONFIG_SCAN; all 0 otherwise)
 	uint8_t scan;		// scan_kind_t: 0 off, 1 zone, 2 VFO, 3 dual watch
@@ -672,6 +678,50 @@ bool radio_req_detour(uint8_t op, uint32_t backstop_ms);
 // The published view.detour.armed, without copying the view
 bool radio_detour_armed(void);
 void radio_get_detour(radio_detour_view_t *d);	// just the view's detour, for a caller short of stack
+#endif
+
+#if CONFIG_SPECTRUM
+#include "radio/spectrum_plan.h"
+// The spectrum analyzer (docs/spec/spectrum.md): the radio task sweeps the receiver around a frequency, holding the
+// radio through a detour that a lease keeps alive. Receive only
+typedef enum { SPECTRUM_OFF, SPECTRUM_SWEEP, SPECTRUM_LISTEN, SPECTRUM_REFUSED } spectrum_state_t;
+// Why a start was refused (SPECTRUM_REFUSED)
+typedef enum {
+	SPECTRUM_REFUSE_NONE,
+	SPECTRUM_REFUSE_TX,		// transmitting, or the PTT held
+	SPECTRUM_REFUSE_HOTSPOT,	// hotspot mode has the radio
+	SPECTRUM_REFUSE_SFR,		// the repeater role runs
+	SPECTRUM_REFUSE_SATELLITE,	// a satellite pass is tracked
+	SPECTRUM_REFUSE_BAND,		// no band holds the span around the center
+	SPECTRUM_REFUSE_BUSY,		// for now: settings wait for their save, or another tool holds the radio (try again)
+	SPECTRUM_REFUSE_MODE,		// a P25 or NXDN engine runs
+} spectrum_refuse_t;
+typedef enum { SPECTRUM_LISTEN_AUTO, SPECTRUM_LISTEN_FM, SPECTRUM_LISTEN_DMR } spectrum_listen_mode_t;
+typedef enum { SPECTRUM_HEARD_NONE, SPECTRUM_HEARD_CHECKING, SPECTRUM_HEARD_FM, SPECTRUM_HEARD_DMR } spectrum_heard_t;
+typedef struct {
+	uint8_t state, refused;		// spectrum_state_t, spectrum_refuse_t
+	uint16_t sweeps;		// completed sweeps: the bins change only when this moves
+	spectrum_plan_t plan;
+	uint8_t bins[SPECTRUM_BINS_MAX];	// the last complete sweep (spectrum_dbm_to_byte; 0 = none yet)
+	uint32_t listen_hz;
+	uint8_t listen_mode, heard;	// spectrum_listen_mode_t, spectrum_heard_t
+	int16_t live_dbm;
+} radio_spectrum_view_t;
+// RREQ_SPECTRUM's operation, arg bits 7:0
+#define SPECTRUM_OP_START	1	// arg2 = center Hz, arg bits 15:8 = spectrum_span_t, 23:16 = bins
+#define SPECTRUM_OP_STOP	2	// back to the channel now
+#define SPECTRUM_OP_LEASE	3	// still shown: the radio returns SPECTRUM_LEASE_MS after the last one
+#define SPECTRUM_OP_LISTEN	4	// arg2 = Hz, arg bits 15:8 = spectrum_listen_mode_t: the sweep pauses, the speaker plays
+#define SPECTRUM_OP_RESUME	5	// back to sweeping (a start while listening does it too)
+// A start that is refused publishes SPECTRUM_REFUSED and its reason; SPECTRUM_REFUSE_BUSY clears, so ask again
+void radio_req_spectrum_start(uint32_t center_hz, uint8_t span, uint8_t bins);
+void radio_req_spectrum_stop(void);
+void radio_req_spectrum_lease(void);
+// While sweeping or listening (else ignored): the receiver on hz as a temporary channel, 12.5 kHz, digital monitor
+// on; view.ch is that channel until the resume or the return. Nothing transmits
+void radio_req_spectrum_listen(uint32_t hz, uint8_t mode);
+void radio_req_spectrum_resume(void);
+void radio_get_spectrum(radio_spectrum_view_t *out);
 #endif
 
 // Requests (queued, handled by the radio task)

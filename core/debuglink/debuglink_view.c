@@ -75,9 +75,9 @@ static const char *deny_key(uint8_t d)
 					     "battery", "am", "bcast", "sfr_rpt", "hwopt", "refused", "ceased", "bench",
 					     "trunk", "air_no_tx", "aes_key", "aes_wait", "not_dmr",
 					     "data_encrypted", "modem_fault", "modem_version", "no_pa_cal",
-					     "unlocked", "no_callsign" };
+					     "unlocked", "no_callsign", "spectrum" };
 	// A reason added to tx_deny_t (radio.h) needs its name here, at its place: a merge of two new ones keeps both
-	_Static_assert(sizeof(names) / sizeof(names[0]) == TXDENY_NO_CALLSIGN + 1, "a name for each tx_deny_t");
+	_Static_assert(sizeof(names) / sizeof(names[0]) == TXDENY_SPECTRUM + 1, "a name for each tx_deny_t");
 	return d < sizeof(names) / sizeof(names[0]) ? names[d] : "?";
 }
 
@@ -802,6 +802,9 @@ void debuglink_view_section(uint8_t section, const radio_view_t *v, dl_text_t *t
 		break;
 	case DL_VIEW_SENSORS:
 		sensors_section(t);
+		break;
+	case DL_VIEW_SPECTRUM:
+		debuglink_view_spectrum(t);
 		break;
 	case DL_VIEW_T3:
 		debuglink_view_t3(v, t);

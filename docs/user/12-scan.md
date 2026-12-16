@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MIT -->
 
-# Scan and Dual Watch
+# Scan, Dual Watch and Spectrum
 
 Which radios have scan and dual watch verified is in the [Radio reference](23-radios.md).
 
@@ -212,3 +212,38 @@ marked with an arrow.
 [Design and layouts for every display](../ux/dual-watch.md)
 
 The radio core can also scan a VFO range set by two frequencies. There is no menu item for that yet.
+
+## Spectrum
+
+The spectrum view sweeps the receiver across a range of frequencies around your receive frequency and draws the
+signal strength at each one, so you can see which frequencies are busy. Which radios have it is in the
+[feature matrix](../feature-matrix.md).
+
+Open it with **OK**, **6** (Tools), then **Up** from the first row: **Spectrum** is the last tool. It opens centered on
+the selected channel's receive frequency, 2 MHz wide.
+
+| Line | Shows |
+|---|---|
+| Top | The width of the sweep and the strongest signal in it, for example "2 MHz  peak -62 dBm" |
+| Middle | One bar per frequency, from the noise floor up to 60 dB above it, with a dotted cursor |
+| Bottom | The frequency and level under the cursor |
+
+| Key | Action |
+|---|---|
+| **Up** / **Down**, the knob | Moves the cursor. Hold **Up** or **Down** to move it faster |
+| **OK** | Listens at the cursor's frequency. **OK** again returns to the sweep |
+| **Back** | Returns to the sweep while listening, otherwise closes the spectrum |
+| **1** to **6** | Sets the width: 200 kHz, 500 kHz, 1 MHz, 2 MHz, 5 MHz or 10 MHz |
+| **0** | Moves the cursor to the strongest signal |
+| **OK** (held) | Opens the options: Span, Jump to peak, Center here and Listen as |
+
+While you listen, the top line shows LISTEN and the live level. The bottom line shows the frequency and what the radio
+hears: Checking, FM, or DMR with its color code, timeslot, talkgroup and caller. **Listen as** sets FM or DMR instead
+of the automatic check.
+
+The radio doesn't transmit while the spectrum is open: PTT plays the deny tone and the screen says "Leave Spectrum
+first". The emergency key still works, and it closes the spectrum. When you close the spectrum, the radio goes back to
+its channel at once.
+
+If the radio can't start the spectrum, the screen says why, for example "Turn off hotspot mode first". If a width
+doesn't fit in the band, the radio keeps the current one and shows a message.

@@ -1268,6 +1268,45 @@ static const flow_t flows[] = {
 	{ "G GPS signal page", "ok 6 2", "3", "shows=9_of_14_in_the_fix", 1, false },
 	{ "G GPS grid page", "ok 6 2", "4", "shows=FN42li", 1, false },
 	{ "G GPS pages wrap", "ok 6 2", "up down", "shows=Status", 2, false },
+	// Tools > Spectrum (CONFIG_SPECTRUM, ui_spectrum.c): the last tool, so Up from the first row reaches it. The sweep is
+	// the simulator's (spectrum=: what the radio is doing), held only while the screen renews its lease
+#if CONFIG_SATELLITE_TLE
+	{ "S Tools hint names the last digit tool", "", "ok 6", "screen=tools shows=1-9_open", 2, false },
+#else
+	{ "S Tools hint names the last digit tool", "", "ok 6", "screen=tools shows=1-8_open", 2, false },
+#endif
+	{ "S spectrum opens from Tools", "", "ok 6 up ok", "screen=spectrum spectrum=sweep shows=2_MHz", 4, false },
+	{ "S spectrum listens at the cursor", "ok 6 up ok", "ok", "screen=spectrum spectrum=listen shows=LISTEN", 1, false },
+	{ "S spectrum OK resumes the sweep", "ok 6 up ok ok", "ok", "spectrum=sweep hides=LISTEN", 1, false },
+	{ "S spectrum Back resumes while listening", "ok 6 up ok ok", "back", "screen=spectrum spectrum=sweep", 1, false },
+	{ "S spectrum Back leaves", "ok 6 up ok", "back", "screen=tools spectrum=off", 1, false },
+	{ "S spectrum ends on Home", "ok 6 up ok", "long:back", "screen=home spectrum=off", 1, false },
+	{ "S spectrum keeps the radio while shown", "ok 6 up ok", "wait:5000", "screen=spectrum spectrum=sweep", 0, false },
+	{ "S spectrum keeps the sweep under quick settings", "ok 6 up ok", "quick wait:2000",
+	  "screen=quick spectrum=sweep", 1, false },
+	{ "S spectrum sweeps again when it ended under another screen", "ok 6 up ok quick specend", "back wait:300",
+	  "screen=spectrum spectrum=sweep", 1, false },
+	{ "S spectrum span option", "ok 6 up ok", "long:ok ok down ok", "screen=spectrum spec_span=4 shows=5_MHz", 4, false },
+	{ "S spectrum keeps its span when the band refuses one", "ok 6 up ok specrefuse:band", "6",
+	  "spectrum=sweep spec_span=3 shows=2_MHz toast=This_span", 1, false },
+	{ "S spectrum keeps its span when the band refuses it twice", "ok 6 up ok specrefuse:band 6", "6",
+	  "spectrum=sweep spec_span=3 shows=2_MHz", 1, false },
+	{ "S spectrum keeps its cursor when the band refuses a span", "ok 6 up ok 0 specrefuse:band", "6 ok",
+	  "spectrum=listen spec_at_peak=1", 2, false },
+	{ "S spectrum digits pick a span", "ok 6 up ok", "2", "screen=spectrum spec_span=1 shows=500_kHz", 1, false },
+	{ "S spectrum jumps to the peak", "ok 6 up ok", "long:ok down ok ok", "spectrum=listen spec_at_peak=1", 4, false },
+	{ "S spectrum 0 jumps to the peak", "ok 6 up ok", "0 ok", "spectrum=listen spec_at_peak=1", 2, false },
+	{ "S spectrum centers on the cursor", "ok 6 up ok up up up", "long:ok down down ok",
+	  "screen=spectrum spec_centered=1", 4, false },
+	{ "S spectrum listens as FM", "ok 6 up ok", "long:ok up ok down ok ok", "spectrum=listen spec_mode=1 shows=FM",
+	  6, false },
+	{ "S spectrum refused says why", "specrefuse:hotspot", "ok 6 up ok",
+	  "screen=spectrum spectrum=refused shows=hotspot", 4, false },
+	{ "S spectrum asks again when busy", "specrefuse:busy ok 6 up ok specrefuse:none", "wait:1000",
+	  "screen=spectrum spectrum=sweep", 0, false },
+	{ "S spectrum closes when the radio ends it", "ok 6 up ok", "specend wait:300", "screen=tools toast=Spectrum_closed",
+	  0, false },
+	{ "S spectrum closes under its options", "ok 6 up ok long:ok", "specend wait:300", "screen=tools", 0, false },
 	{ "A KISS on USB", "ok 6 8", "up up up up ok", "aprs_kiss=1", 5, false },
 	// SSID: the last row (set once); OK steps up and wraps, a long OK steps back
 	{ "A SSID shows the default", "ok 6 8", "up", "focus=SSID shows=7 aprs_ssid=7", 1, false },
@@ -1736,6 +1775,10 @@ static const flow_t flows_k[] = {
 	{ "P a key keeps it on", "ok 7 7 down ok long:back wait:1700000", "up wait:200000", "poweroff=0", 1, false },
 	{ "P the knob holds it", "ok 7 7 down ok long:back wait:1801000", "offfailed", "poweroff=0 banner=Couldn't", 0,
 	  false },
+#if CONFIG_SPECTRUM
+	{ "P the spectrum keeps it on", "ok 7 7 down ok long:back ok 6 up ok", "wait:1801000",
+	  "poweroff=0 screen=spectrum", 0, false },
+#endif
 };
 
 // Few-key radios (7.5): fallbacks

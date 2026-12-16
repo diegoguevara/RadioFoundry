@@ -100,6 +100,14 @@ static char emerg_name[CODEPLUG_NAME_LEN + 1];
 
 const radio_view_t *ui_view(void) { return view; }
 ui_frame_t *ui_frame(void) { return &stack[sp]; }
+
+bool ui_in_stack(uint8_t scr)
+{
+	for (uint8_t i = 0; i <= sp; i++)
+		if (stack[i].scr == scr)
+			return true;
+	return false;
+}
 uint8_t ui_depth(void) { return sp; }
 void ui_dirty(void) { dirty = true; }
 static void update_focus_target(void);
@@ -159,9 +167,9 @@ static void update_focus_target(void)
 		ui_svc_focus_target(0, false);
 }
 
-#if CONFIG_BACKLIGHT_TEST || CONFIG_SATELLITE_TLE
+#if CONFIG_BACKLIGHT_TEST || CONFIG_SATELLITE_TLE || CONFIG_SPECTRUM
 // Screens from the top down to stack level `from` leave the stack: each runs its leave hook (the backlight tests give
-// the light back)
+// the light back, the spectrum the radio's channel)
 static void left(uint8_t from)
 {
 	for (uint8_t i = sp; i >= from && i > 0; i--) {
@@ -2560,7 +2568,11 @@ void ui_app_key(const input_event_t *ev)
 // banner a minute before, then the housekeeping task switches off (ui_app_power_off_due)
 static void use_tick(const radio_view_t *v)
 {
-	if (v->state != RS_IDLE || v->scan != 0 || v->hotspot) {
+	bool spectrum = false;
+#if CONFIG_SPECTRUM
+	spectrum = ui_spectrum_active();	// watching a band is use, though the radio reports idle
+#endif
+	if (v->state != RS_IDLE || v->scan != 0 || v->hotspot || spectrum) {
 		last_use_ms = now;
 		off_warned = false;
 	}
@@ -2727,6 +2739,9 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 #if CONFIG_SATELLITE_TLE
 	ui_svc_satellite_poll();
 	ui_satellite_passes_tick();
+#endif
+#if CONFIG_SPECTRUM
+	ui_spectrum_tick();
 #endif
 #if CONFIG_CRASH_SCREEN
 	ui_crash_tick(now_ms);

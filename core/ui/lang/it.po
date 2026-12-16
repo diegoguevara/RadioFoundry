@@ -1097,7 +1097,7 @@ msgctxt "APRS_LABEL_PACKETS"
 msgid "Packets"
 msgstr "Pacchetti"
 
-#: core/ui/ui_aprs.c
+#: core/ui/ui_aprs.c core/ui/ui_spectrum.c
 msgctxt "HINT_OK_CHOOSE_BACK"
 msgid "OK choose  Back"
 msgstr "OK scegli  Indietro"
@@ -3632,6 +3632,11 @@ msgctxt "WX_TITLE"
 msgid "Rooms"
 msgstr "Stanze"
 
+#: core/ui/ui_menus.c core/ui/ui_spectrum.c
+msgctxt "TITLE_SPECTRUM"
+msgid "Spectrum"
+msgstr "Spettro"
+
 #: core/ui/ui_menus.c
 msgctxt "WORD_DUAL_WATCH"
 msgid "Dual watch"
@@ -5188,6 +5193,11 @@ msgid "Encrypted channels can't send text"
 msgstr "Niente testo su canali cifrati"
 
 #: core/ui/ui_screens.c
+msgctxt "DENY_WHY_SPECTRUM"
+msgid "Spectrum open: PTT off"
+msgstr "Spettro aperto: PTT off"
+
+#: core/ui/ui_screens.c
 msgctxt "DENY_WHY_P25T_NO_CC"
 msgid "No control channel"
 msgstr "Nessun canale controllo"
@@ -5316,6 +5326,11 @@ msgstr "Termina il banco sul PC"
 msgctxt "DENY_FIX_REPORT_BASEBAND"
 msgid "Report the baseband version"
 msgstr "Segnala la versione banda base"
+
+#: core/ui/ui_screens.c
+msgctxt "DENY_FIX_LEAVE_SPECTRUM"
+msgid "Leave Spectrum first"
+msgstr "Esci prima da Spettro"
 
 #: core/ui/ui_screens.c
 msgctxt "DENY_FIX_CHECK_SYSTEM"
@@ -5956,6 +5971,101 @@ msgstr "Firmware forse destinato a un'altra versione della radio"
 msgctxt "DIAG_HINT"
 msgid "* more  Back"
 msgstr "* altro  Indietro"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_TOAST_CLOSED"
+msgid "Spectrum closed"
+msgstr "Spettro chiuso"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_TX"
+msgid "Wait for the transmission to end"
+msgstr "Attendi la fine della trasmissione"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_HOTSPOT"
+msgid "Turn off hotspot mode first"
+msgstr "Disattiva prima la modalità hotspot"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_SFR"
+msgid "Turn off the repeater role first"
+msgstr "Disattiva prima il ruolo di ripetitore"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_SATELLITE"
+msgid "Stop satellite tracking first"
+msgstr "Interrompi prima il tracciamento satellitare"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_BAND"
+msgid "This span doesn't fit in the band"
+msgstr "Questa ampiezza non rientra nella banda"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_WHY_MODE"
+msgid "Leave the P25 or NXDN channel first"
+msgstr "Esci prima dal canale P25 o NXDN"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_BODY_STARTING"
+msgid "Starting the sweep"
+msgstr "Avvio dello spettro"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HEARD_CHECKING"
+msgid "Checking"
+msgstr "Verifica"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_TITLE_LISTEN"
+msgid "LISTEN"
+msgstr "ASCOLTO"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_PART_PEAK"
+msgid "  peak "
+msgstr "  picco "
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_LISTEN"
+msgid "OK resume  Hold OK options"
+msgstr "OK riprendi  Tieni OK opzioni"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_SWEEP"
+msgid "OK listen  Hold OK options"
+msgstr "OK ascolta  Tieni OK opzioni"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_HINT_REFUSED"
+msgid "Hold OK options  Back"
+msgstr "Tieni OK opzioni  Indietro"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_VALUE_AUTO"
+msgid "Automatic"
+msgstr "Automatico"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_SPAN"
+msgid "Span"
+msgstr "Ampiezza"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_PEAK"
+msgid "Jump to peak"
+msgstr "Vai al picco"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_CENTER"
+msgid "Center here"
+msgstr "Centra qui"
+
+#: core/ui/ui_spectrum.c
+msgctxt "SPECTRUM_OPT_MODE"
+msgid "Listen as"
+msgstr "Ascolta come"
 
 #: core/ui/ui_svc_storage.c
 msgctxt "STORE_ERR_CODEPLUG_WRITE"

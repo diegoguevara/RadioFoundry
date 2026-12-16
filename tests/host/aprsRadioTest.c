@@ -19,6 +19,7 @@
 #include "aprs/kiss.h"
 #include "aprs/afsk.h"
 #include "radio/tx_limit.h"
+#include "radio/radio_spectrum.h"
 #include "codeplug/codeplug_kv.h"	// the settings area fakes
 #include "fuzz.h"
 #include "ui/ui_svc_aprs.h"
@@ -557,6 +558,36 @@ static void test_beacon_on_air(void)
 	CHECK(hw.starts == 1);
 	CHECK(wait_start(2, 8000));
 }
+
+#if CONFIG_SPECTRUM
+static void spectrum_op(uint8_t op, uint32_t hz)
+{
+	radio_req_t r = { RREQ_SPECTRUM, (int32_t)(op | ((uint32_t)SPECTRUM_SPAN_1M << 8) | (160u << 16)), hz };
+	radio_sm_request(&sm, &r, now);
+}
+
+// A beacon due while the spectrum is open waits: nothing keyed until the spectrum ends, then it goes
+static void test_beacon_held_by_spectrum(void)
+{
+	reset();
+	aprs_set_test_call("q1tst");
+	configure(60, false);
+	run(50u * 1000u);
+	spectrum_op(SPECTRUM_OP_START, CH_HZ);
+	CHECK(spectrum_engine_state() == SPECTRUM_SWEEP);
+	for (int i = 0; i < 100; i++) {		// 20 s, a lease every 200 ms as the screen
+		spectrum_op(SPECTRUM_OP_LEASE, 0);
+		run(200);
+	}
+	CHECK(hw.starts == 0 && hw.tx_calls == 0 && spectrum_engine_state() == SPECTRUM_SWEEP);
+	spectrum_op(SPECTRUM_OP_STOP, 0);
+	run(100);
+	CHECK(spectrum_engine_state() == SPECTRUM_OFF && hw.starts == 0);
+	CHECK(wait_start(1, 5000));		// overdue: its listen before talk starts at the stop
+	CHECK(hw.tx_calls == 1 && hw.tx_hz == APRS_HZ);
+	wait_idle();
+}
+#endif
 
 // The test TX limit refuses a beacon whose frequency isn't on its list at key-up (APRS_RF_NO_KEY): nothing keyed, the
 // radio back on the channel. With the APRS frequency on it, the beacon goes
@@ -2579,6 +2610,9 @@ int main(void)
 {
 	test_defaults();
 	test_beacon_on_air();
+#if CONFIG_SPECTRUM
+	test_beacon_held_by_spectrum();
+#endif
 	test_tx_limit();
 	test_afsk_not_ready();
 	test_min_interval();

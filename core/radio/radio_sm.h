@@ -213,6 +213,9 @@ typedef enum {
 #if CONFIG_RADIO_DETOUR
 	RREQ_DETOUR,		// a detour: arg RADIO_DETOUR_MARK (arg2: backstop ms) or _RETURN
 #endif
+#if CONFIG_SPECTRUM
+	RREQ_SPECTRUM,		// the spectrum sweep: arg bits 7:0 SPECTRUM_OP_* (radio.h), the rest and arg2 as it says
+#endif
 	// New request types go above
 
 	RREQ_COUNT		// KEEP LAST: sizes req_flags[] (radio_sm.c)
@@ -493,6 +496,15 @@ typedef struct {
 	uint32_t detour_poll_ms;	// the last poll's time, for the summary's durations
 	uint8_t detour_state;		// view.state at that poll
 	uint8_t detour_why;		// the return asked: RADIO_DETOUR_WHY_*
+	uint8_t detour_owner;		// who holds the detour: DETOUR_OWNER_* (radio_sm.c), 0 = none
+#endif
+#if CONFIG_SPECTRUM
+	bool spec_on;			// the spectrum sweep has the receiver (the detour's owner)
+	bool spec_hooks;		// through the board's sweep hooks, else rx() and status()
+	bool spec_pending;		// a point is tuned and its level not read yet
+	uint32_t spec_due_ms;		// when the next point's step is due
+	bool spec_listen;		// listening: view.ch is the listened frequency, the sweep paused
+	uint32_t spec_tuned_ms;		// listening: when the receiver was last tuned (its readings settle after)
 #endif
 	bool power_off_req;		// RREQ_POWER_OFF seen
 	bool power_off_busy;		// still sending what has to go out before the supply drops
@@ -682,6 +694,12 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms);
 
 // Every RADIO_TICK_MS: the DMR call stack (poll, PTT keying, TX done, the DMR view). Nothing without CONFIG_DMR
 void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms);
+
+#if CONFIG_SPECTRUM
+// At every wake of the radio task while the spectrum sweep runs: the point due is read and the next one tuned. Returns
+// the ms until the next step is due (the task wakes then), 0 when no sweep runs
+uint32_t radio_sm_spectrum(radio_sm_t *sm, uint32_t now_ms);
+#endif
 
 // Hotspot frequencies the board can use: RX in a band, TX in a band that allows transmit (the amateur band plan does
 // not apply, docs/spec/gotchas.md 8.7)
