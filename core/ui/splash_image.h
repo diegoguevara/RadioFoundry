@@ -22,7 +22,43 @@
 #include "fmt.h"
 #include SPLASH_IMAGE_DATA
 #define SPLASH_IMAGE		1
-#define SPLASH_IMAGE_CLEAR	15u	// the palette index that draws nothing (tools/splash_image.py)
+
+// The next 4-bit code of the packed pixels, the high half of a byte first
+static uint8_t splash_image_code(uint32_t *at)
+{
+	uint8_t b = *at / 2u < sizeof splash_image_pixels ? splash_image_pixels[*at / 2u] : 0;
+	return (*at)++ & 1u ? (b & 0x0Fu) : (uint8_t)(b >> 4);
+}
+
+// The packed image (the codes: pack in tools/splash_image.py)
+static void splash_image_pixels_draw(int img_x, int img_y)
+{
+	const uint32_t shorts = 14u - SPLASH_IMAGE_COLORS;
+	uint32_t at = 0, run = 0;
+	uint8_t color = SPLASH_IMAGE_COLORS;	// that value: clear
+	for (int y = 0; y < (int)SPLASH_IMAGE_H; y++) {
+		for (int x = 0; x < (int)SPLASH_IMAGE_W; x++) {
+			if (run > 0) {
+				run--;
+			} else {
+				uint8_t c = splash_image_code(&at);
+				if (c <= SPLASH_IMAGE_COLORS) {
+					color = c;
+				} else if (c < 15u) {
+					run = c - SPLASH_IMAGE_COLORS - 1u;
+				} else {
+					run = shorts + splash_image_code(&at);
+					if (run == shorts + 15u) {
+						run += (uint32_t)splash_image_code(&at) << 4;
+						run += splash_image_code(&at);
+					}
+				}
+			}
+			if (color < SPLASH_IMAGE_COLORS)
+				gfx_pixel(img_x + x, img_y + y, splash_image_palette[color]);
+		}
+	}
+}
 
 // The boot screen with the image: the image, the owner's two lines, then board and version along the bottom, stacked
 // and centered as the stock screen does. An image too tall for the text below it (a full-screen one) is centered on
@@ -71,16 +107,7 @@ static bool splash_image_draw(const char *board_name, const char *version, const
 		img_y = (h - (int)SPLASH_IMAGE_H) / 2;
 		text_y = foot_y - n_lines * lf->h;
 	}
-	int img_x = (w - (int)SPLASH_IMAGE_W) / 2;
-	const uint32_t stride = (SPLASH_IMAGE_W + 1u) / 2u;
-	for (uint32_t y = 0; y < SPLASH_IMAGE_H; y++) {
-		for (uint32_t x = 0; x < SPLASH_IMAGE_W; x++) {
-			uint8_t b = splash_image_pixels[y * stride + x / 2u];
-			uint8_t i = (x & 1u) ? (b & 0x0Fu) : (uint8_t)(b >> 4);
-			if (i != SPLASH_IMAGE_CLEAR && i < SPLASH_IMAGE_COLORS)
-				gfx_pixel(img_x + (int)x, img_y + (int)y, splash_image_palette[i]);
-		}
-	}
+	splash_image_pixels_draw((w - (int)SPLASH_IMAGE_W) / 2, img_y);
 
 	// Over the image (full screen): a band of the background keeps the text readable
 	if (text_y + n_lines * lf->h > img_y + (int)SPLASH_IMAGE_H || foot_y < img_y + (int)SPLASH_IMAGE_H) {

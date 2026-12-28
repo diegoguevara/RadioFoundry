@@ -50,7 +50,8 @@ To go back to the stock boot screen, delete `splash_image_data.h`.
 The image, the two text lines and the footer are stacked and centered. An image too tall for that (a full-screen
 160x128 one) is centered on the screen, and the text lines and footer go over its lower part on a dark band.
 
-Size on flash: half a byte a pixel, 10 KB for a full 160x128 image.
+Size on flash: runs of one color are packed, with no loss. The current image takes 3.7 KB (6.1 KB at half a byte a
+pixel). Flat artwork packs well, a dithered photo hardly at all.
 
 ## Preview without a radio
 
